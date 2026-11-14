@@ -1,0 +1,63 @@
+import React, { useState, useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import KioskPage from './pages/KioskPage';
+import AdminLoginPage from './pages/AdminLoginPage';
+import AdminDashboardPage from './pages/AdminDashboardPage';
+
+export default function App() {
+  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
+  const [authChecking, setAuthChecking] = useState(true);
+
+  // Verificar si ya existe token válido en localStorage
+  useEffect(() => {
+    const token = localStorage.getItem('admin_token');
+    if (token) {
+      setIsAdminAuthenticated(true);
+    }
+    setAuthChecking(false);
+  }, []);
+
+  const handleLoginSuccess = () => {
+    setIsAdminAuthenticated(true);
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('admin_token');
+    localStorage.removeItem('admin_user');
+    setIsAdminAuthenticated(false);
+  };
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center text-white">
+        <div className="text-sm text-slate-400 animate-pulse font-mono">
+          Iniciando sistema on-premise...
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <BrowserRouter>
+      <Routes>
+        {/* Ruta Raíz Pública: Kiosko de Marcaje sin Navbar con Logo Grande */}
+        <Route path="/" element={<KioskPage />} />
+
+        {/* Ruta /admin: Login si no está autenticado, o Dashboard si está autenticado */}
+        <Route
+          path="/admin"
+          element={
+            isAdminAuthenticated ? (
+              <AdminDashboardPage onLogout={handleLogout} />
+            ) : (
+              <AdminLoginPage onLoginSuccess={handleLoginSuccess} />
+            )
+          }
+        />
+
+        {/* Redirección por defecto */}
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </BrowserRouter>
+  );
+}

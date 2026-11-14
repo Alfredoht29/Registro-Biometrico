@@ -1,0 +1,81 @@
+# ==========================================
+# Variables de entorno y secretos sensibles
+# ==========================================
+.env
+*.env
+!.env.example
+
+# ==========================================
+# Base de datos local SQLite y persistencia
+# ==========================================
+data/*
+!data/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+
+# ==========================================
+# Almacenamiento de fotos biométricas
+# ==========================================
+storage/faces/*
+!storage/faces/.gitkeep
+
+# ==========================================
+# Entornos virtuales y dependencias Python
+# ==========================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.pytest_cache/
+
+# ==========================================
+# Frontend (Node, Vite, React)
+# ==========================================
+frontend/node_modules/
+node_modules/
+frontend/dist/
+dist/
+.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ==========================================
+# Logs y temporales
+# ==========================================
+*.log
+logs/
+
+# ==========================================
+# Archivos del sistema operativo y editores
+# ==========================================
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo

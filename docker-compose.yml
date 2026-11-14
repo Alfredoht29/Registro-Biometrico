@@ -1,0 +1,47 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: biometric_backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      # Persistencia de la base de datos relacional local SQLite (WAL mode)
+      - ./data:/app/data
+      # Persistencia de fotos de empleados optimizadas en disco
+      - ./storage/faces:/app/storage/faces
+    env_file:
+      - .env
+    environment:
+      - ENVIRONMENT=production
+      - DEBUG=False
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-kiosko-onpremise-super-secret-jwt-key-change-in-production-2026}
+      - ADMIN_MASTER_RECOVERY_PASSWORD=${ADMIN_MASTER_RECOVERY_PASSWORD:-MasterRecoverySecret2026!}
+      - DEFAULT_ADMIN_USER=${DEFAULT_ADMIN_USER:-admin}
+      - DEFAULT_ADMIN_PASS=${DEFAULT_ADMIN_PASS:-Admin2026!}
+      - FACE_SIMILARITY_THRESHOLD=0.65
+      - MINMOE_HOST=192.168.1.100
+      - MINMOE_USER=admin
+      - MINMOE_PASS=
+    networks:
+      - biometric_net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: biometric_frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - biometric_net
+
+networks:
+  biometric_net:
+    driver: bridge
