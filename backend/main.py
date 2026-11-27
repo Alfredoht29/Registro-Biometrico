@@ -1,4 +1,6 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from app.config import settings
@@ -10,8 +12,20 @@ from app.routes import settings as settings_routes
 from app.routes import employees as employees_routes
 from app.routes import attendance as attendance_routes
 
-# Inicializar tablas de base de datos
+# Inicializar tablas de base de datos y migrar columnas pendientes
 Base.metadata.create_all(bind=engine)
+
+# Auto-migración para SQLite: asegurar columnas de geolocalización en asistencias
+try:
+    with engine.connect() as conn:
+        cols = [c[1] for c in conn.exec_driver_sql("PRAGMA table_info(asistencias)").fetchall()]
+        if "latitude" not in cols:
+            conn.exec_driver_sql("ALTER TABLE asistencias ADD COLUMN latitude FLOAT")
+        if "longitude" not in cols:
+            conn.exec_driver_sql("ALTER TABLE asistencias ADD COLUMN longitude FLOAT")
+        conn.commit()
+except Exception as _e:
+    pass
 
 # Crear registros iniciales si no existen (Tenant Whitelabel y Administrador Inicial)
 with SessionLocal() as db:
@@ -19,10 +33,14 @@ with SessionLocal() as db:
     if not initial_tenant:
         initial_tenant = ConfiguracionTenant(
             company_name="Acme Corp On-Premise",
-            logo_url="https://images.unsplash.com/photo-1599305445671-ac291c95aaa9?w=150&auto=format&fit=crop&q=80",
+            logo_url="",
             primary_color="#2563eb"
         )
         db.add(initial_tenant)
+        db.commit()
+    elif initial_tenant.logo_url and "images.unsplash.com" in initial_tenant.logo_url:
+        # Limpiar placeholder externo antiguo para usar DefaultLogo SVG
+        initial_tenant.logo_url = ""
         db.commit()
 
     initial_admin = db.query(AdminUser).filter(AdminUser.username == settings.DEFAULT_ADMIN_USER).first()
@@ -39,6 +57,70 @@ app = FastAPI(
     description="API REST On-Premise para Control de Asistencia y Reconocimiento Facial (Kiosko + Panel Admin)",
     version="2.0.0"
 )
+
+FIELD_LABELS = {
+    "frame_frontal": "fotografía frontal",
+    "frame_giro": "fotografía de giro (prueba de vida)",
+    "expected_direction": "dirección de prueba de vida",
+    "image_base64": "fotografía del rostro",
+    "employee_code": "código de empleado",
+    "first_name": "nombres",
+    "last_name": "apellidos",
+    "dismissal_reason": "motivo de la baja",
+    "username": "usuario",
+    "password": "contraseña",
+    "new_password": "nueva contraseña",
+    "master_recovery_password": "contraseña maestra de recuperación",
+    "company_name": "nombre de la empresa",
+    "logo_url": "URL del logotipo",
+    "primary_color": "color primario",
+}
+
+
+@app.exception_handler(RequestValidationError)
+async def custom_validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Convierte errores de validación de Pydantic (422) en mensajes legibles en español."""
+    errors = exc.errors()
+    missing_fields = [
+        err.get("loc", [""])[-1]
+        for err in errors
+        if err.get("type") == "missing"
+    ]
+
+    if "frame_frontal" in missing_fields or "frame_giro" in missing_fields:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                "detail": (
+                    "Faltan las capturas de prueba de vida para validar tu identidad. "
+                    "Recarga la página e inicia el escaneo nuevamente."
+                )
+            },
+        )
+
+    messages = []
+    for err in errors:
+        raw_field = str(err.get("loc", ["campo"])[-1])
+        label = FIELD_LABELS.get(raw_field, raw_field)
+        err_type = err.get("type", "")
+        ctx = err.get("ctx") or {}
+
+        if err_type == "missing":
+            messages.append(f"El campo '{label}' es obligatorio.")
+        elif err_type == "string_too_short":
+            min_len = ctx.get("min_length", 1)
+            messages.append(f"El campo '{label}' es demasiado corto (mínimo {min_len} caracteres).")
+        elif err_type == "string_too_long":
+            max_len = ctx.get("max_length", "")
+            messages.append(f"El campo '{label}' excede el límite permitido ({max_len} caracteres).")
+        else:
+            messages.append(f"El valor ingresado en '{label}' no tiene un formato válido.")
+
+    detail_str = " ".join(dict.fromkeys(messages)) or "Los datos enviados no son válidos. Revisa el formulario e intenta de nuevo."
+    return JSONResponse(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        content={"detail": detail_str},
+    )
 
 # Configuración de CORS para acceso local y móvil en red LAN
 app.add_middleware(

@@ -7,9 +7,13 @@ from app.models import Empleado, Asistencia, AdminUser
 from app.schemas import CheckInRequest, CheckInResponse, AsistenciaResponse
 from app.config import settings
 from app.services.face_service import (
-    decode_base64_image,
-    extract_face_embedding,
-    find_matching_employee
+    verify_liveness_and_extract_frontal,
+    find_matching_employee,
+    COSINE_THRESHOLD,
+    MARGIN_THRESHOLD,
+    FaceValidationError,
+    LivenessError,
+    AmbiguousMatchError
 )
 from app.services.geo_service import (
     background_resolve_attendance_address,
@@ -20,36 +24,37 @@ from app.auth import get_current_admin
 router = APIRouter(prefix="/api/attendance", tags=["Marcaje y Registros"])
 
 @router.post("/check-in", response_model=CheckInResponse)
-async def check_in(
+def check_in(
     payload: CheckInRequest,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db)
 ):
     """
-    Marcaje biométrico público (Kiosko):
-    1. Valida rostro 1:N contra empleados activos.
-    2. Guarda de inmediato el registro de asistencia en la base de datos (< 200 ms).
-    3. Dispara la geocodificación inversa a texto plano en segundo plano (BackgroundTasks).
-    4. Responde de inmediato al usuario en el kiosko.
+    Marcaje biométrico público con Prueba de Vida Activa (Kiosko):
+    1. Valida prueba de vida 3D en 2 frames (frontal + giro) contra ataques con fotos/pantallas.
+    2. Valida rostro 1:N estricto (umbral 0.50 + margen 0.08) contra empleados activos.
+    3. Guarda de inmediato el registro de asistencia en la base de datos (< 200 ms).
+    4. Dispara la geocodificación inversa a texto plano en segundo plano (BackgroundTasks).
     """
-    # 1. Decodificar imagen y extraer embedding
+    # 1. Prueba de vida activa (Anti-Spoofing) y extracción de embedding frontal
     try:
-        pil_img = decode_base64_image(payload.image_base64)
+        query_embedding = verify_liveness_and_extract_frontal(
+            frame_frontal_b64=payload.frame_frontal,
+            frame_giro_b64=payload.frame_giro,
+            expected_direction=payload.expected_direction
+        )
+    except (FaceValidationError, LivenessError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc)
+        )
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Formato de imagen inválido: {str(exc)}"
+            detail=f"No fue posible validar la prueba de vida y biometría: {str(exc)}"
         )
 
-    try:
-        query_embedding = extract_face_embedding(pil_img)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"No fue posible detectar y procesar un rostro: {str(exc)}"
-        )
-
-    # 2. Match 1:N contra empleados activos
+    # 2. Match 1:N estricto contra empleados activos
     active_employees = db.query(Empleado).filter(Empleado.is_active == True).all()
     if not active_employees:
         raise HTTPException(
@@ -57,16 +62,23 @@ async def check_in(
             detail="No hay colaboradores activos registrados en el sistema para cotejo biométrico."
         )
 
-    matched_employee, similarity_score = find_matching_employee(
-        query_embedding=query_embedding,
-        active_employees=active_employees,
-        threshold=settings.FACE_SIMILARITY_THRESHOLD
-    )
+    try:
+        matched_employee, similarity_score = find_matching_employee(
+            query_embedding=query_embedding,
+            active_employees=active_employees,
+            threshold=COSINE_THRESHOLD,
+            margin_threshold=MARGIN_THRESHOLD
+        )
+    except AmbiguousMatchError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc)
+        )
 
     if not matched_employee:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Rostro no reconocido o coincidencia insuficiente. Similitud máxima detectada: {similarity_score:.2f} (Umbral requerido: {settings.FACE_SIMILARITY_THRESHOLD})."
+            detail="Rostro no reconocido. Verifica que estés registrado como colaborador activo y que tu rostro esté bien iluminado."
         )
 
     # 3. Guardar inmediatamente el registro de asistencia

@@ -15,10 +15,12 @@ import {
   ExternalLink,
   MapPin,
   RefreshCw,
-  Camera
+  Camera,
+  Upload
 } from 'lucide-react';
 import { api } from '../services/api';
 import CameraCapture from '../components/CameraCapture';
+import DefaultLogo from '../components/DefaultLogo';
 
 export default function AdminDashboardPage({ onLogout }) {
   const [activeSection, setActiveSection] = useState('attendance'); // 'attendance', 'employees', 'whitelabel'
@@ -43,20 +45,49 @@ export default function AdminDashboardPage({ onLogout }) {
   const [showDismissModal, setShowDismissModal] = useState(false);
   const [selectedEmpForDismiss, setSelectedEmpForDismiss] = useState(null);
   const [dismissReason, setDismissReason] = useState('');
+  const [dismissError, setDismissError] = useState(null);
+  const [configError, setConfigError] = useState(null);
 
   // Formulario Nuevo Empleado
   const [newCode, setNewCode] = useState('');
   const [newFirstName, setNewFirstName] = useState('');
   const [newLastName, setNewLastName] = useState('');
   const [capturedPhotoBase64, setCapturedPhotoBase64] = useState(null);
+  const [enrollMode, setEnrollMode] = useState('camera'); // 'camera' o 'upload'
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState(null);
+
+  const handlePhotoFileUpload = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) {
+      if (!file.type.startsWith('image/')) {
+        setCreateError('Por favor seleccione un archivo de imagen válido (JPG, PNG).');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setCapturedPhotoBase64(reader.result);
+        setCreateError(null);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
 
   // Formulario Whitelabel
   const [companyNameInput, setCompanyNameInput] = useState('');
   const [logoUrlInput, setLogoUrlInput] = useState('');
   const [savingConfig, setSavingConfig] = useState(false);
   const [configSuccess, setConfigSuccess] = useState(null);
+  const [logoError, setLogoError] = useState(false);
+  const [previewLogoError, setPreviewLogoError] = useState(false);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [tenantConfig.logo_url]);
+
+  useEffect(() => {
+    setPreviewLogoError(false);
+  }, [logoUrlInput]);
 
   // Carga inicial
   useEffect(() => {
@@ -126,7 +157,13 @@ export default function AdminDashboardPage({ onLogout }) {
       setCapturedPhotoBase64(null);
       await loadEmployees();
     } catch (err) {
-      setCreateError(err.message || 'Error al enrolar empleado');
+      const msg = err.message || 'Error al enrolar empleado';
+      setCreateError(msg);
+      if (msg.includes('401') || msg.toLowerCase().includes('expirad') || msg.toLowerCase().includes('inválid') || msg.toLowerCase().includes('sesión')) {
+        setTimeout(() => {
+          if (onLogout) onLogout();
+        }, 1800);
+      }
     } finally {
       setCreateLoading(false);
     }
@@ -134,8 +171,13 @@ export default function AdminDashboardPage({ onLogout }) {
 
   const handleDismissEmployee = async (e) => {
     e.preventDefault();
-    if (!selectedEmpForDismiss || !dismissReason.trim()) return;
+    if (!selectedEmpForDismiss) return;
+    if (dismissReason.trim().length < 2) {
+      setDismissError('Por favor ingresa un motivo de baja válido (mínimo 2 caracteres).');
+      return;
+    }
 
+    setDismissError(null);
     try {
       await api.dismissEmployee(selectedEmpForDismiss.id, dismissReason.trim());
       setShowDismissModal(false);
@@ -143,7 +185,7 @@ export default function AdminDashboardPage({ onLogout }) {
       setDismissReason('');
       await loadEmployees();
     } catch (err) {
-      alert(err.message || 'Error dando de baja al empleado');
+      setDismissError(err.message || 'No fue posible registrar la baja del colaborador.');
     }
   };
 
@@ -151,6 +193,7 @@ export default function AdminDashboardPage({ onLogout }) {
     e.preventDefault();
     setSavingConfig(true);
     setConfigSuccess(null);
+    setConfigError(null);
 
     try {
       const updated = await api.updateConfig({
@@ -161,7 +204,7 @@ export default function AdminDashboardPage({ onLogout }) {
       setConfigSuccess('Configuración de personalización guardada correctamente.');
       setTimeout(() => setConfigSuccess(null), 3000);
     } catch (err) {
-      alert(err.message || 'Error al actualizar whitelabel');
+      setConfigError(err.message || 'No se pudo actualizar la configuración corporativa.');
     } finally {
       setSavingConfig(false);
     }
@@ -183,17 +226,15 @@ export default function AdminDashboardPage({ onLogout }) {
       <nav className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30 shadow-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            {tenantConfig.logo_url ? (
+            {tenantConfig.logo_url && !logoError ? (
               <img
                 src={tenantConfig.logo_url}
                 alt={tenantConfig.company_name}
                 className="h-9 w-auto max-w-[140px] object-contain rounded bg-white/10 p-1"
-                onError={(e) => {
-                  e.target.style.display = 'none';
-                }}
+                onError={() => setLogoError(true)}
               />
             ) : (
-              <Building2 className="w-7 h-7 text-blue-400" />
+              <DefaultLogo className="h-9 w-9 text-slate-100" />
             )}
             <div>
               <span className="font-bold text-base sm:text-lg tracking-tight block">
@@ -403,7 +444,11 @@ export default function AdminDashboardPage({ onLogout }) {
                   </p>
                 </div>
                 <button
-                  onClick={() => setShowCreateModal(true)}
+                  onClick={() => {
+                    setCreateError(null);
+                    setCapturedPhotoBase64(null);
+                    setShowCreateModal(true);
+                  }}
                   className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md transition self-start sm:self-auto"
                 >
                   <Plus className="w-4 h-4" />
@@ -437,8 +482,9 @@ export default function AdminDashboardPage({ onLogout }) {
                           alt={emp.full_name}
                           className="w-16 h-16 rounded-xl object-cover border border-slate-200 bg-slate-100"
                           onError={(e) => {
-                            e.target.src =
-                              'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80';
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.src =
+                              "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' fill='none'><rect width='120' height='120' fill='%23f1f5f9'/><circle cx='60' cy='48' r='16' stroke='%23475569' stroke-width='5'/><path d='M32 92C32 78 44 68 60 68C76 68 88 78 88 92' stroke='%23475569' stroke-width='5' stroke-linecap='round'/></svg>";
                           }}
                         />
                         <div className="flex-1 min-w-0">
@@ -514,6 +560,13 @@ export default function AdminDashboardPage({ onLogout }) {
                 </div>
               )}
 
+              {configError && (
+                <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs flex items-center gap-2">
+                  <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{configError}</span>
+                </div>
+              )}
+
               <form onSubmit={handleSaveWhitelabel} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -545,21 +598,21 @@ export default function AdminDashboardPage({ onLogout }) {
                   </p>
                 </div>
 
-                {logoUrlInput && (
-                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl">
-                    <span className="text-xs font-semibold text-slate-600 block mb-2">
-                      Vista previa del Logo:
-                    </span>
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl">
+                  <span className="text-xs font-semibold text-slate-600 block mb-2">
+                    Vista previa del Logo:
+                  </span>
+                  {logoUrlInput && !previewLogoError ? (
                     <img
                       src={logoUrlInput}
                       alt="Vista previa"
                       className="h-24 object-contain mx-auto"
-                      onError={(e) => {
-                        e.target.style.display = 'none';
-                      }}
+                      onError={() => setPreviewLogoError(true)}
                     />
-                  </div>
-                )}
+                  ) : (
+                    <DefaultLogo className="h-24 w-24 text-slate-800 mx-auto" />
+                  )}
+                </div>
 
                 <button
                   type="submit"
@@ -635,34 +688,97 @@ export default function AdminDashboardPage({ onLogout }) {
 
               {/* Captura de Foto para Enrolamiento */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-2">
                   Fotografía de Referencia Biometría *
                 </label>
-                <div className="border border-dashed border-slate-300 rounded-xl p-3 bg-slate-50">
-                  {capturedPhotoBase64 ? (
-                    <div className="text-center">
+
+                {capturedPhotoBase64 ? (
+                  <div className="p-4 bg-emerald-50/50 border border-emerald-200 rounded-2xl text-center space-y-3">
+                    <div className="relative inline-block">
                       <img
                         src={capturedPhotoBase64}
-                        alt="Capturada"
-                        className="w-32 h-32 object-cover rounded-xl mx-auto mb-2 border border-slate-200 shadow"
+                        alt="Foto capturada"
+                        className="w-36 h-36 object-cover rounded-2xl mx-auto border-2 border-emerald-500 shadow-md"
                       />
+                      <span className="absolute -bottom-2 -right-2 bg-emerald-600 text-white rounded-full p-1 shadow">
+                        <CheckCircle2 className="w-5 h-5" />
+                      </span>
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-emerald-800">
+                        Fotografía facial lista para registrar
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Se extraerá el vector biométrico para el cotejo facial en kiosko
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCapturedPhotoBase64(null)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-medium transition shadow-sm"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Cambiar / Tomar otra foto</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div>
+                    {/* Selector de modo: Cámara o Archivo */}
+                    <div className="flex rounded-xl bg-slate-100 p-1 mb-3">
                       <button
                         type="button"
-                        onClick={() => setCapturedPhotoBase64(null)}
-                        className="text-xs text-rose-600 font-semibold hover:underline"
+                        onClick={() => setEnrollMode('camera')}
+                        className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
+                          enrollMode === 'camera'
+                            ? 'bg-white text-blue-600 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
                       >
-                        Tomar otra foto
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>Cámara en Vivo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEnrollMode('upload')}
+                        className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
+                          enrollMode === 'upload'
+                            ? 'bg-white text-blue-600 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Subir Archivo JPG/PNG</span>
                       </button>
                     </div>
-                  ) : (
-                    <div className="w-full">
-                      <CameraCapture
-                        onCapture={(base64) => setCapturedPhotoBase64(base64)}
-                        isLoading={false}
-                      />
-                    </div>
-                  )}
-                </div>
+
+                    {enrollMode === 'camera' ? (
+                      <div className="w-full">
+                        <CameraCapture
+                          onCapture={(base64) => setCapturedPhotoBase64(base64)}
+                          captureButtonText="Capturar Fotografía de Rostro"
+                          captureButtonClassName="mt-3 w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition shadow flex items-center justify-center gap-2 text-xs sm:text-sm"
+                          isLoading={false}
+                        />
+                      </div>
+                    ) : (
+                      <div className="border-2 border-dashed border-slate-300 rounded-2xl p-6 text-center bg-slate-50 hover:bg-slate-100 transition">
+                        <Upload className="w-10 h-10 text-slate-400 mx-auto mb-2" />
+                        <label className="cursor-pointer text-xs font-semibold text-blue-600 hover:text-blue-700 block">
+                          <span>Seleccionar imagen desde tu computadora</span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={handlePhotoFileUpload}
+                            className="hidden"
+                          />
+                        </label>
+                        <p className="text-[11px] text-slate-400 mt-1">
+                          Formatos aceptados: JPG o PNG. Rostro iluminado y frontal.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
@@ -699,6 +815,12 @@ export default function AdminDashboardPage({ onLogout }) {
               ({selectedEmpForDismiss.employee_code}). No podrá marcar asistencia a partir de este momento.
             </p>
 
+            {dismissError && (
+              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs">
+                {dismissError}
+              </div>
+            )}
+
             <form onSubmit={handleDismissEmployee} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -706,9 +828,13 @@ export default function AdminDashboardPage({ onLogout }) {
                 </label>
                 <textarea
                   required
+                  minLength={2}
                   rows={3}
                   value={dismissReason}
-                  onChange={(e) => setDismissReason(e.target.value)}
+                  onChange={(e) => {
+                    setDismissReason(e.target.value);
+                    if (dismissError) setDismissError(null);
+                  }}
                   placeholder="Especifique el motivo de despido, renuncia o término de contrato..."
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
                 />

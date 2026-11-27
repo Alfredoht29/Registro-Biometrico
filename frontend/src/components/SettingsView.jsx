@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import { Settings, Save, CheckCircle, RefreshCw, Sparkles, Building, Image, Palette } from 'lucide-react';
+import DefaultLogo from './DefaultLogo';
 
 export default function SettingsView({ tenantConfig, onConfigUpdated }) {
   const [form, setForm] = useState({
@@ -11,6 +12,11 @@ export default function SettingsView({ tenantConfig, onConfigUpdated }) {
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState('');
+  const [logoError, setLogoError] = useState(false);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [form.logo_url]);
 
   useEffect(() => {
     if (tenantConfig) {
@@ -155,22 +161,15 @@ export default function SettingsView({ tenantConfig, onConfigUpdated }) {
             </span>
             <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
               <div className="flex items-center space-x-3">
-                {form.logo_url ? (
+                {form.logo_url && !logoError ? (
                   <img
                     src={form.logo_url}
                     alt="Logo Preview"
                     className="h-10 w-10 object-contain rounded border border-slate-200"
-                    onError={(e) => {
-                      e.currentTarget.style.display = 'none';
-                    }}
+                    onError={() => setLogoError(true)}
                   />
                 ) : (
-                  <div
-                    className="h-10 w-10 rounded-lg text-white font-bold flex items-center justify-center text-lg"
-                    style={{ backgroundColor: form.primary_color }}
-                  >
-                    {(form.company_name || 'A').charAt(0).toUpperCase()}
-                  </div>
+                  <DefaultLogo className="h-10 w-10 text-slate-800" />
                 )}
                 <div>
                   <h4 className="font-bold text-slate-900 text-sm">

@@ -1,7 +1,16 @@
 import React, { useRef, useEffect, useState, useImperativeHandle, forwardRef } from 'react';
 import { Camera, RefreshCw, AlertCircle } from 'lucide-react';
 
-const CameraCapture = forwardRef(({ onCapture, showGuide = true, isLoading = false }, ref) => {
+const CameraCapture = forwardRef(({
+  onCapture,
+  showGuide = true,
+  isLoading = false,
+  showCaptureButton = true,
+  captureButtonText = 'Escanear y Validar Rostro',
+  captureButtonLoadingText = 'Verificando Identidad Biometrica...',
+  captureButtonClassName = 'mt-4 w-full py-3.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition shadow-lg active:scale-95 flex items-center justify-center gap-2 text-sm sm:text-base disabled:opacity-50',
+  overlayContent = null
+}, ref) => {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
@@ -74,11 +83,11 @@ const CameraCapture = forwardRef(({ onCapture, showGuide = true, isLoading = fal
     setFacingMode((prev) => (prev === 'user' ? 'environment' : 'user'));
   };
 
-  const captureFrame = () => {
+  const grabFrame = () => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
 
-    if (!video || !canvas || !isReady || isLoading) {
+    if (!video || !canvas || !isReady) {
       return null;
     }
 
@@ -89,18 +98,32 @@ const CameraCapture = forwardRef(({ onCapture, showGuide = true, isLoading = fal
     canvas.height = height;
 
     const ctx = canvas.getContext('2d');
-    ctx.drawImage(video, 0, 0, width, height);
+    if (facingMode === 'user') {
+      // Espejar horizontalmente igual que la vista previa para que izquierda/derecha coincidan con la pantalla
+      ctx.save();
+      ctx.translate(width, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, 0, 0, width, height);
+      ctx.restore();
+    } else {
+      ctx.drawImage(video, 0, 0, width, height);
+    }
 
     // Exportar a JPEG de calidad ~0.85 (~100-150 KB)
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-    if (onCapture) {
+    return canvas.toDataURL('image/jpeg', 0.85);
+  };
+
+  const captureFrame = () => {
+    if (isLoading) return null;
+    const dataUrl = grabFrame();
+    if (dataUrl && onCapture) {
       onCapture(dataUrl);
     }
     return dataUrl;
   };
 
   useImperativeHandle(ref, () => ({
-    capture: captureFrame,
+    capture: grabFrame,
     restart: startCamera,
   }));
 
@@ -133,6 +156,13 @@ const CameraCapture = forwardRef(({ onCapture, showGuide = true, isLoading = fal
                 Mirada al frente
               </span>
             </div>
+          </div>
+        )}
+
+        {/* Overlay dinámico para instrucciones de prueba de vida */}
+        {overlayContent && isReady && (
+          <div className="absolute inset-x-0 bottom-3 px-3 pointer-events-none flex justify-center">
+            {overlayContent}
           </div>
         )}
 
@@ -176,22 +206,22 @@ const CameraCapture = forwardRef(({ onCapture, showGuide = true, isLoading = fal
       </div>
 
       {/* Botón de Captura / Reconocimiento */}
-      {isReady && (
+      {showCaptureButton && isReady && (
         <button
           type="button"
           onClick={captureFrame}
           disabled={isLoading}
-          className="mt-4 w-full py-3.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition shadow-lg active:scale-95 flex items-center justify-center gap-2 text-sm sm:text-base disabled:opacity-50"
+          className={captureButtonClassName}
         >
           {isLoading ? (
             <>
               <RefreshCw className="w-5 h-5 animate-spin" />
-              <span>Verificando Identidad Biometrica...</span>
+              <span>{captureButtonLoadingText}</span>
             </>
           ) : (
             <>
               <Camera className="w-5 h-5" />
-              <span>Escanear y Validar Rostro</span>
+              <span>{captureButtonText}</span>
             </>
           )}
         </button>

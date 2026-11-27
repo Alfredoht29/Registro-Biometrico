@@ -70,7 +70,9 @@ class EmpleadoResponse(EmpleadoBase):
 # --- Asistencia / Check-in Schemas ---
 
 class CheckInRequest(BaseModel):
-    image_base64: str = Field(..., description="Imagen capturada en tiempo real (Base64)")
+    frame_frontal: str = Field(..., description="Imagen capturada de frente (Base64 JPEG)")
+    frame_giro: str = Field(..., description="Imagen capturada realizando el giro de prueba de vida (Base64 JPEG)")
+    expected_direction: str = Field(..., description="Dirección solicitada para la prueba de vida: 'izquierda' o 'derecha'")
     latitude: Optional[float] = Field(default=None, description="Latitud capturada por el navegador")
     longitude: Optional[float] = Field(default=None, description="Longitud capturada por el navegador")
     status: Optional[str] = Field(default="IN", description="Tipo de marcaje: IN o OUT")

@@ -8,6 +8,8 @@ export default function App() {
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
   const [authChecking, setAuthChecking] = useState(true);
 
+  const [sessionExpiredMsg, setSessionExpiredMsg] = useState(null);
+
   // Verificar si ya existe token válido en localStorage
   useEffect(() => {
     const token = localStorage.getItem('admin_token');
@@ -15,15 +17,26 @@ export default function App() {
       setIsAdminAuthenticated(true);
     }
     setAuthChecking(false);
+
+    // Escuchar eventos de expiración de sesión (401)
+    const handleAuthExpired = (e) => {
+      setIsAdminAuthenticated(false);
+      setSessionExpiredMsg(e.detail || 'Tu sesión administrativa ha expirado. Por favor inicia sesión nuevamente.');
+    };
+
+    window.addEventListener('auth:expired', handleAuthExpired);
+    return () => window.removeEventListener('auth:expired', handleAuthExpired);
   }, []);
 
   const handleLoginSuccess = () => {
+    setSessionExpiredMsg(null);
     setIsAdminAuthenticated(true);
   };
 
   const handleLogout = () => {
     localStorage.removeItem('admin_token');
     localStorage.removeItem('admin_user');
+    setSessionExpiredMsg(null);
     setIsAdminAuthenticated(false);
   };
 
@@ -50,7 +63,10 @@ export default function App() {
             isAdminAuthenticated ? (
               <AdminDashboardPage onLogout={handleLogout} />
             ) : (
-              <AdminLoginPage onLoginSuccess={handleLoginSuccess} />
+              <AdminLoginPage
+                onLoginSuccess={handleLoginSuccess}
+                sessionExpiredMsg={sessionExpiredMsg}
+              />
             )
           }
         />

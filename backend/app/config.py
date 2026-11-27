@@ -19,15 +19,15 @@ class Settings(BaseSettings):
     # Security & JWT
     JWT_SECRET_KEY: str = "kiosko-onpremise-super-secret-jwt-key-change-in-production-2026"
     JWT_ALGORITHM: str = "HS256"
-    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 12  # 12 horas para turnos administrativos
+    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 30  # 30 días para terminales y paneles administrativos on-premise
     ADMIN_MASTER_RECOVERY_PASSWORD: str = "MasterRecoverySecret2026!"
     
     # Default Admin Credentials
     DEFAULT_ADMIN_USER: str = "admin"
     DEFAULT_ADMIN_PASS: str = "Admin2026!"
 
-    # Biometric Recognition
-    FACE_SIMILARITY_THRESHOLD: float = 0.65
+    # Biometric Recognition (SFace Cosine Threshold = 0.50)
+    FACE_SIMILARITY_THRESHOLD: float = 0.50
     
     # Geocoding
     NOMINATIM_USER_AGENT: str = "onpremise_biometric_attendance_system_v1"

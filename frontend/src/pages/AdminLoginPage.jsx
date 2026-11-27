@@ -1,12 +1,18 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Lock, User, KeyRound, ShieldAlert, CheckCircle2, ArrowLeft } from 'lucide-react';
 import { api } from '../services/api';
 
-export default function AdminLoginPage({ onLoginSuccess }) {
+export default function AdminLoginPage({ onLoginSuccess, sessionExpiredMsg }) {
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState(null);
+  const [errorMessage, setErrorMessage] = useState(sessionExpiredMsg || null);
+
+  useEffect(() => {
+    if (sessionExpiredMsg) {
+      setErrorMessage(sessionExpiredMsg);
+    }
+  }, [sessionExpiredMsg]);
 
   // Estados del Modal / Modo Recuperación
   const [isRecoverMode, setIsRecoverMode] = useState(false);

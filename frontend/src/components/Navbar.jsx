@@ -1,10 +1,16 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Camera, Users, History, Settings, ShieldCheck } from 'lucide-react';
+import DefaultLogo from './DefaultLogo';
 
 export default function Navbar({ activeTab, setActiveTab, tenantConfig }) {
   const companyName = tenantConfig?.company_name || 'Control Biométrico';
   const logoUrl = tenantConfig?.logo_url;
   const primaryColor = tenantConfig?.primary_color || '#2563eb';
+  const [logoError, setLogoError] = useState(false);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [logoUrl]);
 
   const navItems = [
     { id: 'attendance', label: 'Kiosko / Marcaje', icon: Camera },
@@ -19,22 +25,15 @@ export default function Navbar({ activeTab, setActiveTab, tenantConfig }) {
         <div className="flex justify-between items-center h-16">
           {/* Logo y Nombre de Empresa (Whitelabel Dinámico) */}
           <div className="flex items-center space-x-3">
-            {logoUrl ? (
+            {logoUrl && !logoError ? (
               <img
                 src={logoUrl}
                 alt={companyName}
                 className="h-10 w-10 object-contain rounded-md border border-slate-200 p-0.5"
-                onError={(e) => {
-                  e.currentTarget.style.display = 'none';
-                }}
+                onError={() => setLogoError(true)}
               />
             ) : (
-              <div
-                className="h-10 w-10 rounded-lg flex items-center justify-center text-white font-bold text-lg shadow"
-                style={{ backgroundColor: primaryColor }}
-              >
-                {companyName.charAt(0).toUpperCase()}
-              </div>
+              <DefaultLogo className="h-10 w-10 text-slate-800" />
             )}
             <div>
               <span className="text-lg font-bold text-slate-900 tracking-tight block leading-tight">

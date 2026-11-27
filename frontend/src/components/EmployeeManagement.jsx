@@ -234,8 +234,9 @@ export default function EmployeeManagement({ tenantConfig }) {
                       alt={emp.full_name || emp.first_name}
                       className="w-14 h-14 rounded-full object-cover border-2 border-slate-200 shadow-sm"
                       onError={(e) => {
+                        e.currentTarget.onerror = null;
                         e.currentTarget.src =
-                          'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80';
+                          "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' fill='none'><rect width='120' height='120' fill='%23f1f5f9'/><circle cx='60' cy='48' r='16' stroke='%23475569' stroke-width='5'/><path d='M32 92C32 78 44 68 60 68C76 68 88 78 88 92' stroke='%23475569' stroke-width='5' stroke-linecap='round'/></svg>";
                       }}
                     />
                     <div>

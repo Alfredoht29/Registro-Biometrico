@@ -8,7 +8,10 @@ from app.schemas import EmpleadoCreate, EmpleadoResponse, EmpleadoDismissRequest
 from app.services.face_service import (
     decode_base64_image,
     save_optimized_face_image,
-    extract_face_embedding
+    extract_face_embedding,
+    find_duplicate_employee,
+    DUPLICATE_THRESHOLD,
+    FaceValidationError
 )
 from app.services.minmoe_service import minmoe_client
 from app.auth import get_current_admin
@@ -65,10 +68,32 @@ def create_employee(
 
     try:
         embedding = extract_face_embedding(pil_img)
+    except FaceValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc)
+        )
     except Exception as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Error en biometría facial: {str(exc)}"
+        )
+
+    # Validar que el rostro no esté ya registrado con otro colaborador activo (score >= 0.48)
+    active_employees = db.query(Empleado).filter(Empleado.is_active == True).all()
+    dup_emp, dup_score = find_duplicate_employee(
+        new_embedding=embedding,
+        active_employees=active_employees,
+        duplicate_threshold=DUPLICATE_THRESHOLD
+    )
+    if dup_emp is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Este rostro ya está registrado con el colaborador activo "
+                f"'{dup_emp.full_name}' (Código: {dup_emp.employee_code}). "
+                "No se permite registrar el mismo rostro dos veces."
+            )
         )
 
     # Guardar imagen optimizada en disco (~100-150 KB)
