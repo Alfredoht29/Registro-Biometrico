@@ -20,6 +20,8 @@ const FIELD_NAMES_ES = {
   master_recovery_password: 'contraseña maestra de recuperación',
   company_name: 'nombre de la empresa',
   logo_url: 'URL del logotipo',
+  year: 'año',
+  month: 'mes',
 };
 
 function getAuthHeader() {
@@ -127,7 +129,6 @@ async function handleResponse(response) {
       errorDetail = getStatusFallbackMessage(response.status);
     }
 
-    // Si la sesión expiró o no es válida en el panel admin, limpiar token y notificar al frontend
     if (response.status === 401 && window.location.pathname.startsWith('/admin')) {
       localStorage.removeItem('admin_token');
       localStorage.removeItem('admin_user');
@@ -137,6 +138,49 @@ async function handleResponse(response) {
     throw new Error(errorDetail);
   }
   return response.json();
+}
+
+async function downloadBinaryFile(url, fallbackFilename) {
+  const response = await safeFetch(url, {
+    method: 'GET',
+    headers: {
+      ...getAuthHeader(),
+    },
+  });
+
+  if (!response.ok) {
+    let errorDetail = getStatusFallbackMessage(response.status);
+    try {
+      const errorData = await response.json();
+      errorDetail = normalizeErrorDetail(errorData, response.status);
+    } catch (_parseErr) {
+      errorDetail = getStatusFallbackMessage(response.status);
+    }
+
+    if (response.status === 401 && window.location.pathname.startsWith('/admin')) {
+      localStorage.removeItem('admin_token');
+      localStorage.removeItem('admin_user');
+      window.dispatchEvent(new CustomEvent('auth:expired', { detail: errorDetail }));
+    }
+
+    throw new Error(errorDetail);
+  }
+
+  const blob = await response.blob();
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match && match[1] ? match[1] : fallbackFilename;
+
+  const blobUrl = window.URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.URL.revokeObjectURL(blobUrl);
+
+  return filename;
 }
 
 export const api = {
@@ -248,5 +292,31 @@ export const api = {
       },
     });
     return handleResponse(res);
+  },
+
+  // --- Exportaciones Mensuales (PDF No Modificable AES-256 y Excel Editable) ---
+  async getAvailableReportPeriods() {
+    const res = await safeFetch(`${API_BASE}/reports/available-periods`, {
+      headers: {
+        ...getAuthHeader(),
+      },
+    });
+    return handleResponse(res);
+  },
+
+  async exportMonthlyPdf(year, month) {
+    const mm = String(month).padStart(2, '0');
+    return downloadBinaryFile(
+      `${API_BASE}/reports/export/pdf?year=${encodeURIComponent(year)}&month=${encodeURIComponent(month)}`,
+      `reporte_asistencia_${year}_${mm}.pdf`
+    );
+  },
+
+  async exportMonthlyExcel(year, month) {
+    const mm = String(month).padStart(2, '0');
+    return downloadBinaryFile(
+      `${API_BASE}/reports/export/excel?year=${encodeURIComponent(year)}&month=${encodeURIComponent(month)}`,
+      `reporte_asistencia_${year}_${mm}.xlsx`
+    );
   },
 };

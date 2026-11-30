@@ -1,10 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Users,
   ClipboardList,
   Sliders,
   LogOut,
-  Building2,
   Calendar,
   Filter,
   CheckCircle2,
@@ -16,16 +15,168 @@ import {
   MapPin,
   RefreshCw,
   Camera,
-  Upload
+  Upload,
+  FileText,
+  FileSpreadsheet,
+  Lock,
+  ChevronDown,
+  Check
 } from 'lucide-react';
 import { api } from '../services/api';
 import CameraCapture from '../components/CameraCapture';
 import DefaultLogo from '../components/DefaultLogo';
 
+/**
+ * Componente Select personalizado acorde al sistema de diseño (reemplaza el <select> nativo del SO).
+ */
+function SystemSelect({
+  value,
+  onChange,
+  options = [],
+  placeholder = 'Seleccionar opción',
+  emptyText = 'Sin opciones disponibles',
+  icon: Icon = null,
+  disabled = false,
+  className = '',
+  align = 'left',
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef(null);
+
+  const selectedOption = options.find((opt) => String(opt.value) === String(value)) || null;
+  const isDisabled = disabled || options.length === 0;
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (containerRef.current && !containerRef.current.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, []);
+
+  return (
+    <div ref={containerRef} className={`relative ${className}`}>
+      <button
+        type="button"
+        disabled={isDisabled}
+        onClick={() => !isDisabled && setOpen((prev) => !prev)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2 rounded-xl border text-left transition-all duration-150 ${
+          isDisabled
+            ? 'bg-slate-100/90 border-slate-200 text-slate-400 cursor-not-allowed'
+            : open
+            ? 'bg-white border-blue-500 ring-2 ring-blue-500/20 text-slate-900 shadow-sm'
+            : 'bg-white hover:bg-slate-50/80 border-slate-200/90 hover:border-slate-300 text-slate-800 shadow-sm'
+        }`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          {Icon && (
+            <Icon
+              className={`w-4 h-4 shrink-0 ${
+                isDisabled ? 'text-slate-400' : open ? 'text-blue-600' : 'text-slate-500'
+              }`}
+            />
+          )}
+          {options.length === 0 ? (
+            <span className="text-xs sm:text-sm font-medium truncate">{emptyText}</span>
+          ) : selectedOption ? (
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+                {selectedOption.label}
+              </span>
+              {selectedOption.badge && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-100 shrink-0">
+                  {selectedOption.badge}
+                </span>
+              )}
+            </div>
+          ) : (
+            <span className="text-xs sm:text-sm text-slate-500 truncate">{placeholder}</span>
+          )}
+        </div>
+
+        <ChevronDown
+          className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+            isDisabled ? 'text-slate-300' : 'text-slate-400'
+          } ${open ? 'rotate-180 text-blue-600' : ''}`}
+        />
+      </button>
+
+      {open && !isDisabled && (
+        <div
+          role="listbox"
+          className={`absolute z-40 mt-1.5 min-w-full w-max max-w-xs bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/10 py-1.5 animate-fade-in max-h-64 overflow-y-auto ${
+            align === 'right' ? 'right-0' : 'left-0'
+          }`}
+        >
+          {options.map((opt) => {
+            const isSelected = String(opt.value) === String(value);
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                onClick={() => {
+                  onChange(opt.value);
+                  setOpen(false);
+                }}
+                className={`w-full flex items-center justify-between gap-3 px-3.5 py-2 text-xs sm:text-sm transition-colors ${
+                  isSelected
+                    ? 'bg-blue-50/90 text-blue-700 font-bold'
+                    : 'text-slate-700 hover:bg-slate-50 font-medium'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="truncate">{opt.label}</span>
+                  {opt.badge && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold shrink-0 ${
+                        isSelected
+                          ? 'bg-blue-100 text-blue-800'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {opt.badge}
+                    </span>
+                  )}
+                </div>
+                <Check
+                  className={`w-4 h-4 shrink-0 transition-opacity ${
+                    isSelected ? 'opacity-100 text-blue-600' : 'opacity-0'
+                  }`}
+                />
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const STATUS_FILTER_OPTIONS = [
+  { value: 'ALL', label: 'Todos los tipos (Entradas y Salidas)' },
+  { value: 'IN', label: 'Solo Entradas (IN)' },
+  { value: 'OUT', label: 'Solo Salidas (OUT)' },
+];
+
 export default function AdminDashboardPage({ onLogout }) {
   const [activeSection, setActiveSection] = useState('attendance'); // 'attendance', 'employees', 'whitelabel'
   const [tenantConfig, setTenantConfig] = useState({
-    company_name: 'Acme Corp On-Premise',
+    company_name: 'Sistema Biométrico On-Premise',
     logo_url: '',
     primary_color: '#2563eb',
   });
@@ -40,6 +191,14 @@ export default function AdminDashboardPage({ onLogout }) {
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [searchEmployee, setSearchEmployee] = useState('');
 
+  // Exportaciones Mensuales Dinámicas (solo periodos con registros reales)
+  const [availablePeriods, setAvailablePeriods] = useState([]); // [{ year, month, key, label, records_count }]
+  const [selectedPeriodKey, setSelectedPeriodKey] = useState('');
+  const [loadingPeriods, setLoadingPeriods] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState(null);
+
   // Modales Empleados
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showDismissModal, setShowDismissModal] = useState(false);
@@ -53,7 +212,7 @@ export default function AdminDashboardPage({ onLogout }) {
   const [newFirstName, setNewFirstName] = useState('');
   const [newLastName, setNewLastName] = useState('');
   const [capturedPhotoBase64, setCapturedPhotoBase64] = useState(null);
-  const [enrollMode, setEnrollMode] = useState('camera'); // 'camera' o 'upload'
+  const [enrollMode, setEnrollMode] = useState('camera');
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState(null);
 
@@ -89,10 +248,9 @@ export default function AdminDashboardPage({ onLogout }) {
     setPreviewLogoError(false);
   }, [logoUrlInput]);
 
-  // Carga inicial
   useEffect(() => {
     loadTenantConfig();
-    loadAttendanceLogs();
+    loadAttendanceData();
     loadEmployees();
   }, []);
 
@@ -109,10 +267,35 @@ export default function AdminDashboardPage({ onLogout }) {
     }
   };
 
-  const loadAttendanceLogs = async () => {
+  const loadAvailablePeriods = async () => {
+    setLoadingPeriods(true);
+    try {
+      const periods = await api.getAvailableReportPeriods();
+      const safePeriods = Array.isArray(periods) ? periods : [];
+      setAvailablePeriods(safePeriods);
+
+      if (safePeriods.length > 0) {
+        setSelectedPeriodKey((prevKey) => {
+          const stillExists = safePeriods.some((p) => p.key === prevKey);
+          return stillExists ? prevKey : safePeriods[0].key;
+        });
+      } else {
+        setSelectedPeriodKey('');
+      }
+    } catch (e) {
+      console.error('Error cargando periodos disponibles:', e);
+    } finally {
+      setLoadingPeriods(false);
+    }
+  };
+
+  const loadAttendanceData = async () => {
     setLoadingLogs(true);
     try {
-      const logs = await api.getAttendanceLogs(150);
+      const [logs] = await Promise.all([
+        api.getAttendanceLogs(150),
+        loadAvailablePeriods(),
+      ]);
       setAttendanceLogs(logs);
     } catch (e) {
       console.error('Error cargando asistencias:', e);
@@ -130,6 +313,55 @@ export default function AdminDashboardPage({ onLogout }) {
       console.error('Error cargando empleados:', e);
     } finally {
       setLoadingEmployees(false);
+    }
+  };
+
+  const selectedPeriod =
+    availablePeriods.find((p) => p.key === selectedPeriodKey) || null;
+
+  const periodSelectOptions = availablePeriods.map((p) => ({
+    value: p.key,
+    label: p.label,
+    badge: `${p.records_count} ${p.records_count === 1 ? 'reg.' : 'regs.'}`,
+  }));
+
+  const handleExportPdf = async () => {
+    if (!selectedPeriod) return;
+    setExportingPdf(true);
+    setExportFeedback(null);
+    try {
+      const filename = await api.exportMonthlyPdf(selectedPeriod.year, selectedPeriod.month);
+      setExportFeedback({
+        type: 'success',
+        text: `PDF de auditoría (${selectedPeriod.label}) descargado como "${filename}" con cifrado AES-256.`,
+      });
+    } catch (err) {
+      setExportFeedback({
+        type: 'error',
+        text: err.message || 'No se pudo generar el reporte PDF mensual.',
+      });
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const handleExportExcel = async () => {
+    if (!selectedPeriod) return;
+    setExportingExcel(true);
+    setExportFeedback(null);
+    try {
+      const filename = await api.exportMonthlyExcel(selectedPeriod.year, selectedPeriod.month);
+      setExportFeedback({
+        type: 'success',
+        text: `Reporte Excel editable (${selectedPeriod.label}) descargado como "${filename}".`,
+      });
+    } catch (err) {
+      setExportFeedback({
+        type: 'error',
+        text: err.message || 'No se pudo generar el archivo Excel mensual.',
+      });
+    } finally {
+      setExportingExcel(false);
     }
   };
 
@@ -159,7 +391,12 @@ export default function AdminDashboardPage({ onLogout }) {
     } catch (err) {
       const msg = err.message || 'Error al enrolar empleado';
       setCreateError(msg);
-      if (msg.includes('401') || msg.toLowerCase().includes('expirad') || msg.toLowerCase().includes('inválid') || msg.toLowerCase().includes('sesión')) {
+      if (
+        msg.includes('401') ||
+        msg.toLowerCase().includes('expirad') ||
+        msg.toLowerCase().includes('inválid') ||
+        msg.toLowerCase().includes('sesión')
+      ) {
         setTimeout(() => {
           if (onLogout) onLogout();
         }, 1800);
@@ -282,7 +519,7 @@ export default function AdminDashboardPage({ onLogout }) {
             }`}
           >
             <ClipboardList className="w-5 h-5" />
-            <span>Registros de Asistencia</span>
+            <span>Registros y Reportes</span>
           </button>
 
           <button
@@ -312,20 +549,20 @@ export default function AdminDashboardPage({ onLogout }) {
 
         {/* Contenido Principal */}
         <main className="flex-1 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm min-h-[500px]">
-          {/* SECCIÓN 1: REGISTROS DE ASISTENCIA */}
+          {/* SECCIÓN 1: REGISTROS DE ASISTENCIA + EXPORTACIÓN MENSUAL */}
           {activeSection === 'attendance' && (
             <div>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-100">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5 pb-4 border-b border-slate-100">
                 <div>
                   <h2 className="text-xl font-bold text-slate-900">
-                    Historial de Asistencia y Marcaje
+                    Historial de Asistencia y Cortes Mensuales
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Entradas y salidas registradas con geolocalización en texto plano
+                    Registros inmutables en PostgreSQL con exportación para auditoría (PDF) y análisis (Excel)
                   </p>
                 </div>
                 <button
-                  onClick={loadAttendanceLogs}
+                  onClick={loadAttendanceData}
                   disabled={loadingLogs}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition self-start sm:self-auto"
                 >
@@ -334,31 +571,120 @@ export default function AdminDashboardPage({ onLogout }) {
                 </button>
               </div>
 
+              {/* BARRA DE EXPORTACIÓN MENSUAL (SOLO PERIODOS CON REGISTROS REALES) */}
+              <div className="mb-5 p-4 bg-gradient-to-br from-slate-50 to-slate-100/70 border border-slate-200/90 rounded-2xl shadow-sm">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="p-2.5 bg-slate-900 text-white rounded-xl shadow-sm shrink-0 mt-0.5">
+                      <Calendar className="w-5 h-5 text-blue-400" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-sm font-bold text-slate-900">
+                          Exportación de Corte Mensual
+                        </h3>
+                        {selectedPeriod && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-900 text-slate-100">
+                            {selectedPeriod.label}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {availablePeriods.length > 0
+                          ? 'Solo se listan meses y años con asistencias registradas, respetando fechas de alta y baja.'
+                          : 'Los periodos de corte se habilitarán automáticamente cuando exista al menos un registro de asistencia.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {/* Selector Estilizado de Periodos con Registros */}
+                    <SystemSelect
+                      value={selectedPeriodKey}
+                      onChange={(val) => {
+                        setSelectedPeriodKey(val);
+                        setExportFeedback(null);
+                      }}
+                      options={periodSelectOptions}
+                      icon={Calendar}
+                      disabled={loadingPeriods || availablePeriods.length === 0}
+                      emptyText={loadingPeriods ? 'Consultando periodos...' : 'Sin meses con registros'}
+                      className="min-w-[235px] flex-1 sm:flex-none"
+                    />
+
+                    {/* Botón Exportar PDF (No Modificable AES-256) */}
+                    <button
+                      type="button"
+                      onClick={handleExportPdf}
+                      disabled={!selectedPeriod || exportingPdf || exportingExcel}
+                      className="inline-flex items-center justify-center gap-2 py-2 px-3.5 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold rounded-xl transition shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
+                      title="Descargar PDF blindado con AES-256 (solo lectura e impresión)"
+                    >
+                      {exportingPdf ? (
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <FileText className="w-4 h-4 text-rose-400" />
+                      )}
+                      <span>{exportingPdf ? 'Generando PDF...' : 'Exportar PDF'}</span>
+                      <Lock className="w-3 h-3 text-slate-400" />
+                    </button>
+
+                    {/* Botón Exportar Excel (Editable) */}
+                    <button
+                      type="button"
+                      onClick={handleExportExcel}
+                      disabled={!selectedPeriod || exportingExcel || exportingPdf}
+                      className="inline-flex items-center justify-center gap-2 py-2 px-3.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold rounded-xl transition shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
+                      title="Descargar archivo .xlsx 100% editable para análisis interno"
+                    >
+                      {exportingExcel ? (
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <FileSpreadsheet className="w-4 h-4" />
+                      )}
+                      <span>{exportingExcel ? 'Generando Excel...' : 'Exportar Excel'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {exportFeedback && (
+                  <div
+                    className={`mt-3 p-2.5 rounded-xl text-xs flex items-center gap-2 animate-fade-in ${
+                      exportFeedback.type === 'success'
+                        ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                        : 'bg-rose-50 border border-rose-200 text-rose-700'
+                    }`}
+                  >
+                    {exportFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    )}
+                    <span>{exportFeedback.text}</span>
+                  </div>
+                )}
+              </div>
+
               {/* Filtros */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
                 <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
                   <input
                     type="text"
                     value={searchEmployee}
                     onChange={(e) => setSearchEmployee(e.target.value)}
                     placeholder="Buscar por colaborador o código..."
-                    className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full pl-9 pr-3.5 py-2 bg-white border border-slate-200/90 hover:border-slate-300 rounded-xl text-xs sm:text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
                   />
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <Filter className="w-4 h-4 text-slate-400" />
-                  <select
-                    value={filterStatus}
-                    onChange={(e) => setFilterStatus(e.target.value)}
-                    className="flex-1 py-2 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="ALL">Todos los tipos (Entradas y Salidas)</option>
-                    <option value="IN">Solo Entradas (IN)</option>
-                    <option value="OUT">Solo Salidas (OUT)</option>
-                  </select>
-                </div>
+                <SystemSelect
+                  value={filterStatus}
+                  onChange={setFilterStatus}
+                  options={STATUS_FILTER_OPTIONS}
+                  icon={Filter}
+                  align="right"
+                />
               </div>
 
               {/* Tabla de Asistencia */}
@@ -494,6 +820,9 @@ export default function AdminDashboardPage({ onLogout }) {
                           <p className="text-xs font-mono text-slate-400">
                             Código: {emp.employee_code}
                           </p>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            Alta: {new Date(emp.created_at).toLocaleDateString()}
+                          </p>
                           <span
                             className={`inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold ${
                               emp.is_active
@@ -506,7 +835,6 @@ export default function AdminDashboardPage({ onLogout }) {
                         </div>
                       </div>
 
-                      {/* Motivo de baja si aplica */}
                       {!emp.is_active && emp.dismissal_reason && (
                         <div className="mt-3 p-2 bg-rose-50 border border-rose-100 rounded-lg text-[11px] text-rose-700">
                           <span className="font-semibold block">Motivo de Baja:</span>
@@ -519,7 +847,6 @@ export default function AdminDashboardPage({ onLogout }) {
                         </div>
                       )}
 
-                      {/* Botón de dar de baja */}
                       {emp.is_active && (
                         <div className="mt-4 pt-3 border-t border-slate-100">
                           <button
@@ -549,7 +876,7 @@ export default function AdminDashboardPage({ onLogout }) {
                   Personalización Corporativa (Whitelabel)
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Modifica en vivo el nombre y logo de tu empresa visible en el kiosko y panel
+                  Puedes definir el nombre base por cliente en <code>COMPANY_NAME</code> dentro del archivo <code>.env</code> o ajustarlo en vivo desde aquí.
                 </p>
               </div>
 
@@ -578,7 +905,7 @@ export default function AdminDashboardPage({ onLogout }) {
                     value={companyNameInput}
                     onChange={(e) => setCompanyNameInput(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="Ej. Acme Logistics On-Premise"
+                    placeholder="Ej. Grupo Industrial del Norte"
                   />
                 </div>
 
@@ -594,7 +921,7 @@ export default function AdminDashboardPage({ onLogout }) {
                     placeholder="https://tu-servidor-local/logo.png"
                   />
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Este logo se desplegará en tamaño prominente (h-24 a h-32) en la pantalla del kiosko.
+                    Este logo se desplegará en el kiosko y en el encabezado de los PDFs mensuales.
                   </p>
                 </div>
 
@@ -686,7 +1013,6 @@ export default function AdminDashboardPage({ onLogout }) {
                 </div>
               </div>
 
-              {/* Captura de Foto para Enrolamiento */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-2">
                   Fotografía de Referencia Biometría *
@@ -723,7 +1049,6 @@ export default function AdminDashboardPage({ onLogout }) {
                   </div>
                 ) : (
                   <div>
-                    {/* Selector de modo: Cámara o Archivo */}
                     <div className="flex rounded-xl bg-slate-100 p-1 mb-3">
                       <button
                         type="button"

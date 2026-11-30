@@ -7,8 +7,11 @@ const CameraCapture = forwardRef(({
   isLoading = false,
   showCaptureButton = true,
   captureButtonText = 'Escanear y Validar Rostro',
-  captureButtonLoadingText = 'Verificando Identidad Biometrica...',
+  captureButtonLoadingText = 'Verificando Identidad Biométrica...',
   captureButtonClassName = 'mt-4 w-full py-3.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition shadow-lg active:scale-95 flex items-center justify-center gap-2 text-sm sm:text-base disabled:opacity-50',
+  topHudContent = null,
+  livenessDirection = null, // 'izquierda' | 'derecha' | null
+  livenessActive = false,
   overlayContent = null
 }, ref) => {
   const videoRef = useRef(null);
@@ -19,12 +22,10 @@ const CameraCapture = forwardRef(({
   const [facingMode, setFacingMode] = useState('user'); // 'user' (frontal) o 'environment' (trasera)
   const [isReady, setIsReady] = useState(false);
 
-  // Iniciar stream de cámara con compatibilidad iOS/Android/Desktop
   const startCamera = async () => {
     setIsReady(false);
     setErrorMessage('');
 
-    // Detener stream anterior si existe
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
     }
@@ -99,7 +100,6 @@ const CameraCapture = forwardRef(({
 
     const ctx = canvas.getContext('2d');
     if (facingMode === 'user') {
-      // Espejar horizontalmente igual que la vista previa para que izquierda/derecha coincidan con la pantalla
       ctx.save();
       ctx.translate(width, 0);
       ctx.scale(-1, 1);
@@ -109,7 +109,6 @@ const CameraCapture = forwardRef(({
       ctx.drawImage(video, 0, 0, width, height);
     }
 
-    // Exportar a JPEG de calidad ~0.85 (~100-150 KB)
     return canvas.toDataURL('image/jpeg', 0.85);
   };
 
@@ -129,8 +128,8 @@ const CameraCapture = forwardRef(({
 
   return (
     <div className="w-full flex flex-col items-center">
-      <div className="relative w-full aspect-[4/3] bg-black rounded-2xl overflow-hidden shadow-xl border border-slate-700">
-        {/* Video en vivo (playsInline, autoPlay, muted) */}
+      <div className="relative w-full aspect-[4/3] min-h-[260px] bg-slate-950 rounded-2xl overflow-hidden shadow-xl border border-slate-700/80">
+        {/* Video en vivo (playsInline, autoPlay, muted para iOS Safari / Android Chrome) */}
         <video
           ref={videoRef}
           autoPlay
@@ -144,24 +143,58 @@ const CameraCapture = forwardRef(({
         {/* Canvas oculto para compresión */}
         <canvas ref={canvasRef} className="hidden" />
 
-        {/* Guía Visual Ovalada */}
+        {/* Guía Visual Ovalada despejada (nunca obstruye el rostro) */}
         {showGuide && isReady && (
           <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-            <div className="relative w-48 h-64 sm:w-56 sm:h-72 rounded-[50%/60%] border-2 border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)] flex flex-col items-center justify-between p-4">
-              <span className="text-[10px] sm:text-[11px] font-semibold tracking-wider uppercase text-white/90 bg-black/50 px-2 py-0.5 rounded-full mt-2">
-                Encuadra tu rostro
-              </span>
-              <div className="w-8 h-8 rounded-full border border-white/40 border-dashed" />
-              <span className="text-[10px] text-white/70 bg-black/50 px-2 py-0.5 rounded-full mb-2">
-                Mirada al frente
-              </span>
+            {/* Indicador lateral izquierdo fuera del óvalo durante giro a la izquierda */}
+            {livenessActive && livenessDirection === 'izquierda' && (
+              <div className="mr-2.5 sm:mr-4 backdrop-blur-md bg-slate-900/80 border border-emerald-400/60 text-emerald-300 rounded-2xl p-2 sm:p-2.5 shadow-xl animate-nudge-left">
+                <svg className="w-6 h-6 sm:w-7 sm:h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M19 12H5" />
+                  <path d="M12 19l-7-7 7-7" />
+                </svg>
+              </div>
+            )}
+
+            <div
+              className={`relative w-40 h-52 sm:w-48 sm:h-64 rounded-[50%/60%] transition-all duration-300 shadow-[0_0_0_9999px_rgba(15,23,42,0.42)] ${
+                livenessActive
+                  ? 'border-2 border-emerald-400 ring-4 ring-emerald-500/20'
+                  : 'border-2 border-white/75'
+              }`}
+            >
+              {/* Esquinas sutiles de escáner biométrico sin tapar ojos/boca/nariz */}
+              {!livenessActive && (
+                <div className="absolute -bottom-6 inset-x-0 flex justify-center">
+                  <span className="text-[10px] font-medium tracking-wide text-slate-200/90 backdrop-blur-md bg-slate-900/75 border border-slate-700/70 px-2.5 py-0.5 rounded-full">
+                    Centra tu rostro en el óvalo
+                  </span>
+                </div>
+              )}
             </div>
+
+            {/* Indicador lateral derecho fuera del óvalo durante giro a la derecha */}
+            {livenessActive && livenessDirection === 'derecha' && (
+              <div className="ml-2.5 sm:ml-4 backdrop-blur-md bg-slate-900/80 border border-emerald-400/60 text-emerald-300 rounded-2xl p-2 sm:p-2.5 shadow-xl animate-nudge-right">
+                <svg className="w-6 h-6 sm:w-7 sm:h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M5 12h14" />
+                  <path d="M12 5l7 7-7 7" />
+                </svg>
+              </div>
+            )}
           </div>
         )}
 
-        {/* Overlay dinámico para instrucciones de prueba de vida */}
+        {/* HUD Superior Translúcido (Paso 1 / Paso 2 sin tapar el rostro) */}
+        {topHudContent && isReady && (
+          <div className="absolute top-2.5 left-2.5 right-12 pointer-events-none z-10">
+            {topHudContent}
+          </div>
+        )}
+
+        {/* Overlay inferior opcional */}
         {overlayContent && isReady && (
-          <div className="absolute inset-x-0 bottom-3 px-3 pointer-events-none flex justify-center">
+          <div className="absolute inset-x-0 bottom-2.5 px-2.5 pointer-events-none flex justify-center z-10">
             {overlayContent}
           </div>
         )}
@@ -171,7 +204,7 @@ const CameraCapture = forwardRef(({
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900 text-white p-6 text-center">
             <RefreshCw className="w-8 h-8 animate-spin text-blue-400 mb-3" />
             <p className="text-sm font-medium">Iniciando cámara...</p>
-            <p className="text-xs text-slate-400 mt-1">Conceda permisos de cámara en el navegador</p>
+            <p className="text-xs text-slate-400 mt-1">Concede permisos de cámara en el navegador</p>
           </div>
         )}
 
@@ -198,7 +231,7 @@ const CameraCapture = forwardRef(({
             type="button"
             onClick={toggleFacingMode}
             title="Cambiar de cámara"
-            className="absolute top-3 right-3 p-2 bg-black/60 hover:bg-black/80 text-white rounded-full backdrop-blur-sm transition shadow-md"
+            className="absolute top-2.5 right-2.5 p-2 bg-slate-900/75 hover:bg-slate-900/95 border border-slate-700/70 text-slate-200 rounded-full backdrop-blur-md transition shadow-md z-20"
           >
             <RefreshCw className="w-4 h-4" />
           </button>

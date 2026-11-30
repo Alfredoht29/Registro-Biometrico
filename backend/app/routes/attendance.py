@@ -1,11 +1,10 @@
 from datetime import datetime
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Empleado, Asistencia, AdminUser
 from app.schemas import CheckInRequest, CheckInResponse, AsistenciaResponse
-from app.config import settings
 from app.services.face_service import (
     verify_liveness_and_extract_frontal,
     find_matching_employee,
@@ -13,45 +12,42 @@ from app.services.face_service import (
     MARGIN_THRESHOLD,
     FaceValidationError,
     LivenessError,
-    AmbiguousMatchError
+    AmbiguousMatchError,
 )
-from app.services.geo_service import (
-    background_resolve_attendance_address,
-    format_coords_fallback
-)
+from app.services.geo_service import resolve_attendance_address
 from app.auth import get_current_admin
 
 router = APIRouter(prefix="/api/attendance", tags=["Marcaje y Registros"])
 
+
 @router.post("/check-in", response_model=CheckInResponse)
 def check_in(
     payload: CheckInRequest,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     """
     Marcaje biométrico público con Prueba de Vida Activa (Kiosko):
     1. Valida prueba de vida 3D en 2 frames (frontal + giro) contra ataques con fotos/pantallas.
     2. Valida rostro 1:N estricto (umbral 0.50 + margen 0.08) contra empleados activos.
-    3. Guarda de inmediato el registro de asistencia en la base de datos (< 200 ms).
-    4. Dispara la geocodificación inversa a texto plano en segundo plano (BackgroundTasks).
+    3. Resuelve la dirección en texto plano (con caché en memoria y fallback local).
+    4. Inserta de forma inmutable (append-only, sin UPDATE) en PostgreSQL.
     """
     # 1. Prueba de vida activa (Anti-Spoofing) y extracción de embedding frontal
     try:
         query_embedding = verify_liveness_and_extract_frontal(
             frame_frontal_b64=payload.frame_frontal,
             frame_giro_b64=payload.frame_giro,
-            expected_direction=payload.expected_direction
+            expected_direction=payload.expected_direction,
         )
     except (FaceValidationError, LivenessError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc)
+            detail=str(exc),
         )
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"No fue posible validar la prueba de vida y biometría: {str(exc)}"
+            detail=f"No fue posible validar la prueba de vida y biometría: {str(exc)}",
         )
 
     # 2. Match 1:N estricto contra empleados activos
@@ -59,7 +55,7 @@ def check_in(
     if not active_employees:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="No hay colaboradores activos registrados en el sistema para cotejo biométrico."
+            detail="No hay colaboradores activos registrados en el sistema para cotejo biométrico.",
         )
 
     try:
@@ -67,23 +63,23 @@ def check_in(
             query_embedding=query_embedding,
             active_employees=active_employees,
             threshold=COSINE_THRESHOLD,
-            margin_threshold=MARGIN_THRESHOLD
+            margin_threshold=MARGIN_THRESHOLD,
         )
     except AmbiguousMatchError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc)
+            detail=str(exc),
         )
 
     if not matched_employee:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Rostro no reconocido. Verifica que estés registrado como colaborador activo y que tu rostro esté bien iluminado."
+            detail="Rostro no reconocido. Verifica que estés registrado como colaborador activo y que tu rostro esté bien iluminado.",
         )
 
-    # 3. Guardar inmediatamente el registro de asistencia
+    # 3. Resolver dirección en texto plano previo al INSERT (cumplimiento de inmutabilidad en asistencias)
     now = datetime.utcnow()
-    initial_address = "Procesando ubicación..." if (payload.latitude is not None and payload.longitude is not None) else format_coords_fallback(None, None)
+    resolved_address = resolve_attendance_address(payload.latitude, payload.longitude)
 
     attendance = Asistencia(
         employee_id=matched_employee.id,
@@ -92,21 +88,12 @@ def check_in(
         source=payload.source or "web_mobile",
         latitude=payload.latitude,
         longitude=payload.longitude,
-        location_address=initial_address,
-        similarity_score=similarity_score
+        location_address=resolved_address,
+        similarity_score=similarity_score,
     )
     db.add(attendance)
     db.commit()
     db.refresh(attendance)
-
-    # 4. Disparar geolocalización inversa asíncrona no bloqueante en BackgroundTasks
-    if payload.latitude is not None and payload.longitude is not None:
-        background_tasks.add_task(
-            background_resolve_attendance_address,
-            attendance.id,
-            payload.latitude,
-            payload.longitude
-        )
 
     return CheckInResponse(
         success=True,
@@ -119,10 +106,11 @@ def check_in(
         status=attendance.status,
         latitude=payload.latitude,
         longitude=payload.longitude,
-        location_address=initial_address,
+        location_address=resolved_address,
         similarity_score=similarity_score,
-        face_image_url=f"/storage/{matched_employee.face_image_path}"
+        face_image_url=f"/storage/{matched_employee.face_image_path}",
     )
+
 
 @router.get("/logs", response_model=List[AsistenciaResponse])
 def get_attendance_logs(
@@ -130,7 +118,7 @@ def get_attendance_logs(
     employee_id: Optional[int] = Query(None),
     status_filter: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    current_admin: AdminUser = Depends(get_current_admin)
+    current_admin: AdminUser = Depends(get_current_admin),
 ):
     """
     Consulta el historial completo de entradas y salidas con su dirección legible (Protegido con JWT).

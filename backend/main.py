@@ -1,61 +1,97 @@
+import json
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.orm import Session
+
 from app.config import settings
-from app.database import engine, Base, SessionLocal
+from app.database import init_database_and_audit
 from app.models import ConfiguracionTenant, AdminUser
 from app.auth import get_password_hash
 from app.routes import auth as auth_routes
 from app.routes import settings as settings_routes
 from app.routes import employees as employees_routes
 from app.routes import attendance as attendance_routes
+from app.routes import reports as reports_routes
 
-# Inicializar tablas de base de datos y migrar columnas pendientes
-Base.metadata.create_all(bind=engine)
 
-# Auto-migración para SQLite: asegurar columnas de geolocalización en asistencias
-try:
-    with engine.connect() as conn:
-        cols = [c[1] for c in conn.exec_driver_sql("PRAGMA table_info(asistencias)").fetchall()]
-        if "latitude" not in cols:
-            conn.exec_driver_sql("ALTER TABLE asistencias ADD COLUMN latitude FLOAT")
-        if "longitude" not in cols:
-            conn.exec_driver_sql("ALTER TABLE asistencias ADD COLUMN longitude FLOAT")
-        conn.commit()
-except Exception as _e:
-    pass
+def _seed_initial_records(db: Session) -> None:
+    """
+    Inicializa y sincroniza los datos del cliente (COMPANY_NAME desde .env para
+    cambios rápidos multi-cliente) y el usuario administrador por defecto.
+    """
+    env_company = (settings.COMPANY_NAME or "Grupo Corporativo On-Premise").strip()
+    env_logo = (settings.COMPANY_LOGO_URL or "").strip()
+    brand_state_file = settings.FACES_DIR / ".env_brand_state.json"
 
-# Crear registros iniciales si no existen (Tenant Whitelabel y Administrador Inicial)
-with SessionLocal() as db:
+    prev_env_company = None
+    prev_env_logo = None
+    if brand_state_file.exists():
+        try:
+            saved = json.loads(brand_state_file.read_text(encoding="utf-8"))
+            prev_env_company = saved.get("company_name")
+            prev_env_logo = saved.get("logo_url")
+        except Exception:
+            pass
+
     initial_tenant = db.query(ConfiguracionTenant).first()
     if not initial_tenant:
         initial_tenant = ConfiguracionTenant(
-            company_name="Acme Corp On-Premise",
-            logo_url="",
-            primary_color="#2563eb"
+            company_name=env_company,
+            logo_url=env_logo,
+            primary_color="#2563eb",
         )
         db.add(initial_tenant)
         db.commit()
-    elif initial_tenant.logo_url and "images.unsplash.com" in initial_tenant.logo_url:
-        # Limpiar placeholder externo antiguo para usar DefaultLogo SVG
-        initial_tenant.logo_url = ""
-        db.commit()
+    else:
+        changed = False
+        if initial_tenant.logo_url and "images.unsplash.com" in initial_tenant.logo_url:
+            initial_tenant.logo_url = ""
+            changed = True
 
-    initial_admin = db.query(AdminUser).filter(AdminUser.username == settings.DEFAULT_ADMIN_USER).first()
+        # Si el nombre en .env cambió respecto al último arranque o aún tenía el placeholder anterior, actualizarlo
+        if initial_tenant.company_name == "Acme Corp On-Premise" or prev_env_company != env_company:
+            initial_tenant.company_name = env_company
+            changed = True
+
+        if env_logo and prev_env_logo != env_logo:
+            initial_tenant.logo_url = env_logo
+            changed = True
+
+        if changed:
+            db.commit()
+
+    try:
+        brand_state_file.write_text(
+            json.dumps({"company_name": env_company, "logo_url": env_logo}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+    initial_admin = (
+        db.query(AdminUser)
+        .filter(AdminUser.username == settings.DEFAULT_ADMIN_USER)
+        .first()
+    )
     if not initial_admin:
         initial_admin = AdminUser(
             username=settings.DEFAULT_ADMIN_USER,
-            password_hash=get_password_hash(settings.DEFAULT_ADMIN_PASS)
+            password_hash=get_password_hash(settings.DEFAULT_ADMIN_PASS),
         )
         db.add(initial_admin)
         db.commit()
 
+
+# Inicializar tablas, privilegios restringidos y trigger de inmutabilidad en PostgreSQL 16
+init_database_and_audit(seed_callback=_seed_initial_records)
+
 app = FastAPI(
     title=settings.APP_NAME,
     description="API REST On-Premise para Control de Asistencia y Reconocimiento Facial (Kiosko + Panel Admin)",
-    version="2.0.0"
+    version="3.0.0",
 )
 
 FIELD_LABELS = {
@@ -74,6 +110,8 @@ FIELD_LABELS = {
     "company_name": "nombre de la empresa",
     "logo_url": "URL del logotipo",
     "primary_color": "color primario",
+    "year": "año del corte",
+    "month": "mes del corte",
 }
 
 
@@ -122,6 +160,7 @@ async def custom_validation_exception_handler(request: Request, exc: RequestVali
         content={"detail": detail_str},
     )
 
+
 # Configuración de CORS para acceso local y móvil en red LAN
 app.add_middleware(
     CORSMiddleware,
@@ -129,6 +168,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 
 # Servir archivos estáticos de rostros (/storage/faces/...)
@@ -139,14 +179,18 @@ app.include_router(auth_routes.router)
 app.include_router(settings_routes.router)
 app.include_router(employees_routes.router)
 app.include_router(attendance_routes.router)
+app.include_router(reports_routes.router)
+
 
 @app.get("/api/health", tags=["Salud"])
 def health_check():
     return {
         "status": "healthy",
         "system": settings.APP_NAME,
-        "environment": settings.ENVIRONMENT
+        "environment": settings.ENVIRONMENT,
+        "database": "postgresql",
     }
+
 
 if __name__ == "__main__":
     import uvicorn

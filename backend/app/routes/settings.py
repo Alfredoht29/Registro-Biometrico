@@ -1,6 +1,7 @@
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
+from app.config import settings
 from app.database import get_db
 from app.models import ConfiguracionTenant, AdminUser
 from app.schemas import ConfiguracionTenantResponse, ConfiguracionTenantUpdate
@@ -12,8 +13,8 @@ def get_or_create_tenant(db: Session) -> ConfiguracionTenant:
     tenant = db.query(ConfiguracionTenant).first()
     if not tenant:
         tenant = ConfiguracionTenant(
-            company_name="Acme Corp On-Premise",
-            logo_url="https://images.unsplash.com/photo-1599305445671-ac291c95aaa9?w=150&auto=format&fit=crop&q=80",
+            company_name=settings.COMPANY_NAME,
+            logo_url=settings.COMPANY_LOGO_URL,
             primary_color="#2563eb"
         )
         db.add(tenant)

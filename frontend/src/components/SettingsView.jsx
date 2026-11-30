@@ -21,7 +21,7 @@ export default function SettingsView({ tenantConfig, onConfigUpdated }) {
   useEffect(() => {
     if (tenantConfig) {
       setForm({
-        company_name: tenantConfig.company_name || 'Acme Corp On-Premise',
+        company_name: tenantConfig.company_name || 'Grupo Corporativo On-Premise',
         logo_url: tenantConfig.logo_url || '',
         primary_color: tenantConfig.primary_color || '#2563eb',
       });
@@ -96,7 +96,7 @@ export default function SettingsView({ tenantConfig, onConfigUpdated }) {
                 value={form.company_name}
                 onChange={(e) => setForm({ ...form, company_name: e.target.value })}
                 className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium"
-                placeholder="Ej. Acme Logistics de México"
+                placeholder="Ej. Grupo Industrial del Norte"
               />
             </div>
             <p className="text-xs text-slate-400 mt-1.5">

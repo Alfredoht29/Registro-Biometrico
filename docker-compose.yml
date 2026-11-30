@@ -1,15 +1,42 @@
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: biometric_db
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-biometric_db}
+      - POSTGRES_USER=${POSTGRES_USER:-biometric_admin}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-BiometricAdmin2026!}
+      - POSTGRES_APP_USER=${POSTGRES_APP_USER:-biometric_app}
+      - POSTGRES_APP_PASSWORD=${POSTGRES_APP_PASSWORD:-BiometricApp2026!}
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-biometric_admin} -d $${POSTGRES_DB:-biometric_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - biometric_net
+
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
     container_name: biometric_backend
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "8000:8000"
     volumes:
-      # Persistencia de la base de datos relacional local SQLite (WAL mode)
-      - ./data:/app/data
       # Persistencia de fotos de empleados optimizadas en disco
       - ./storage/faces:/app/storage/faces
     env_file:
@@ -17,14 +44,24 @@ services:
     environment:
       - ENVIRONMENT=production
       - DEBUG=False
+      - COMPANY_NAME=${COMPANY_NAME:-Grupo Corporativo On-Premise}
+      - COMPANY_LOGO_URL=${COMPANY_LOGO_URL:-}
+      - POSTGRES_DB=${POSTGRES_DB:-biometric_db}
+      - POSTGRES_USER=${POSTGRES_USER:-biometric_admin}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-BiometricAdmin2026!}
+      - POSTGRES_APP_USER=${POSTGRES_APP_USER:-biometric_app}
+      - POSTGRES_APP_PASSWORD=${POSTGRES_APP_PASSWORD:-BiometricApp2026!}
+      - DATABASE_URL=postgresql://${POSTGRES_APP_USER:-biometric_app}:${POSTGRES_APP_PASSWORD:-BiometricApp2026!}@db:5432/${POSTGRES_DB:-biometric_db}
+      - DATABASE_ADMIN_URL=postgresql://${POSTGRES_USER:-biometric_admin}:${POSTGRES_PASSWORD:-BiometricAdmin2026!}@db:5432/${POSTGRES_DB:-biometric_db}
+      - PDF_OWNER_PASSWORD=${PDF_OWNER_PASSWORD:-AuditPdfOwnerSecret2026!}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-kiosko-onpremise-super-secret-jwt-key-change-in-production-2026}
       - ADMIN_MASTER_RECOVERY_PASSWORD=${ADMIN_MASTER_RECOVERY_PASSWORD:-MasterRecoverySecret2026!}
       - DEFAULT_ADMIN_USER=${DEFAULT_ADMIN_USER:-admin}
       - DEFAULT_ADMIN_PASS=${DEFAULT_ADMIN_PASS:-Admin2026!}
-      - FACE_SIMILARITY_THRESHOLD=0.50
-      - MINMOE_HOST=192.168.1.100
-      - MINMOE_USER=admin
-      - MINMOE_PASS=
+      - FACE_SIMILARITY_THRESHOLD=${FACE_SIMILARITY_THRESHOLD:-0.50}
+      - MINMOE_HOST=${MINMOE_HOST:-192.168.1.100}
+      - MINMOE_USER=${MINMOE_USER:-admin}
+      - MINMOE_PASS=${MINMOE_PASS:-}
     networks:
       - biometric_net
 

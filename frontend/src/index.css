@@ -15,3 +15,61 @@ body {
   border-radius: 50% / 60%;
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);
 }
+
+@keyframes fadeInSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes nudgeLeft {
+  0%, 100% {
+    transform: translateX(3px);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translateX(-6px);
+    opacity: 1;
+  }
+}
+
+@keyframes nudgeRight {
+  0%, 100% {
+    transform: translateX(-3px);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translateX(6px);
+    opacity: 1;
+  }
+}
+
+@keyframes livenessCountdown {
+  from {
+    width: 0%;
+  }
+  to {
+    width: 100%;
+  }
+}
+
+.animate-fade-in {
+  animation: fadeInSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-nudge-left {
+  animation: nudgeLeft 0.9s ease-in-out infinite;
+}
+
+.animate-nudge-right {
+  animation: nudgeRight 0.9s ease-in-out infinite;
+}
+
+.animate-liveness-progress {
+  animation: livenessCountdown 1.5s linear forwards;
+}

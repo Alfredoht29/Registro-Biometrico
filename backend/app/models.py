@@ -1,8 +1,8 @@
 from datetime import datetime
-from typing import Optional, List
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, Float, ForeignKey, JSON, Text
 from sqlalchemy.orm import relationship
 from app.database import Base
+
 
 class AdminUser(Base):
     __tablename__ = "admin_users"
@@ -17,7 +17,7 @@ class ConfiguracionTenant(Base):
     __tablename__ = "configuracion_tenant"
 
     id = Column(Integer, primary_key=True, index=True)
-    company_name = Column(String(120), nullable=False, default="Acme Corp On-Premise")
+    company_name = Column(String(120), nullable=False, default="Grupo Corporativo On-Premise")
     logo_url = Column(String(500), nullable=True, default="")
     primary_color = Column(String(30), nullable=True, default="#2563eb")
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -37,7 +37,8 @@ class Empleado(Base):
     dismissed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
-    asistencias = relationship("Asistencia", back_populates="empleado", cascade="all, delete-orphan")
+    # Sin cascade delete sobre asistencias: los registros de asistencia son inmutables por auditoría
+    asistencias = relationship("Asistencia", back_populates="empleado")
 
     @property
     def full_name(self) -> str:
@@ -48,13 +49,13 @@ class Asistencia(Base):
     __tablename__ = "asistencias"
 
     id = Column(Integer, primary_key=True, index=True)
-    employee_id = Column(Integer, ForeignKey("empleados.id"), nullable=False, index=True)
+    employee_id = Column(Integer, ForeignKey("empleados.id", ondelete="RESTRICT"), nullable=False, index=True)
     timestamp = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     status = Column(String(20), default="IN", nullable=False)  # "IN", "OUT"
     source = Column(String(50), default="web_mobile", nullable=False)  # "web_mobile", "minmoe_terminal"
     latitude = Column(Float, nullable=True)
     longitude = Column(Float, nullable=True)
-    location_address = Column(String(300), nullable=False, default="Procesando ubicación...")
+    location_address = Column(String(300), nullable=False, default="Sede Principal On-Premise (Sin señal GPS)")
     similarity_score = Column(Float, nullable=True)
 
     empleado = relationship("Empleado", back_populates="asistencias")

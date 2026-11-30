@@ -1,19 +1,85 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Camera,
   CheckCircle2,
   AlertCircle,
   RefreshCw,
   LogIn,
   LogOut,
   MapPin,
-  ArrowLeft,
-  ArrowRight,
-  ShieldCheck
+  ShieldCheck,
+  ScanFace
 } from 'lucide-react';
 import CameraCapture from '../components/CameraCapture';
 import DefaultLogo from '../components/DefaultLogo';
 import { api } from '../services/api';
+
+function LivenessDirectionSvg({ direction }) {
+  const isLeft = direction === 'izquierda';
+  return (
+    <div className="relative flex items-center justify-center w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-400 shrink-0 shadow-inner">
+      <svg
+        viewBox="0 0 64 64"
+        fill="none"
+        className={`w-10 h-10 sm:w-11 sm:h-11 ${isLeft ? 'animate-nudge-left' : 'animate-nudge-right'}`}
+      >
+        {/* Contorno estilizado de rostro */}
+        <ellipse
+          cx="32"
+          cy="30"
+          rx="12"
+          ry="15"
+          stroke="currentColor"
+          strokeWidth="2.5"
+          className="opacity-80"
+        />
+        {/* Rasgos desplazados indicando rotación 3D */}
+        <circle cx={isLeft ? '26.5' : '33.5'} cy="28" r="1.6" fill="currentColor" />
+        <circle cx={isLeft ? '33.5' : '40.5'} cy="28" r="1.6" fill="currentColor" />
+        <path
+          d={isLeft ? 'M29 31.5L27.5 34.5H30.5' : 'M35 31.5L36.5 34.5H33.5'}
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        {/* Arco + Flecha direccional prominente */}
+        {isLeft ? (
+          <>
+            <path
+              d="M49 50C40 55 24 55 13 48"
+              stroke="#34d399"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+            <path
+              d="M18 44L11.5 47.5L15.5 54"
+              stroke="#34d399"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </>
+        ) : (
+          <>
+            <path
+              d="M15 50C24 55 40 55 51 48"
+              stroke="#34d399"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+            <path
+              d="M46 44L52.5 47.5L48.5 54"
+              stroke="#34d399"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </>
+        )}
+      </svg>
+    </div>
+  );
+}
 
 export default function KioskPage() {
   const [tenantConfig, setTenantConfig] = useState({
@@ -24,7 +90,6 @@ export default function KioskPage() {
   const [logoError, setLogoError] = useState(false);
   const [statusType, setStatusType] = useState('IN'); // 'IN' o 'OUT'
   const [gpsLocation, setGpsLocation] = useState(null);
-  const [gpsError, setGpsError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [successResult, setSuccessResult] = useState(null);
   const [errorMessage, setErrorMessage] = useState(null);
@@ -58,7 +123,6 @@ export default function KioskPage() {
     setLogoError(false);
   }, [tenantConfig.logo_url]);
 
-  // Limpiar timers al desmontar
   useEffect(() => {
     return () => {
       if (livenessTimerRef.current) {
@@ -76,11 +140,9 @@ export default function KioskPage() {
             latitude: pos.coords.latitude,
             longitude: pos.coords.longitude,
           });
-          setGpsError(null);
         },
         (err) => {
           console.warn('GPS no disponible:', err.message);
-          setGpsError('GPS local no disponible (se registrará ubicación base del servidor)');
         },
         { enableHighAccuracy: true, timeout: 6000 }
       );
@@ -104,10 +166,10 @@ export default function KioskPage() {
       clearTimeout(livenessTimerRef.current);
     }
 
-    // Paso 2 automático tras ~1.2 segundos para dar tiempo natural al giro de cabeza
+    // Paso 2 automático tras 1.5s para permitir el giro natural de cabeza
     livenessTimerRef.current = setTimeout(() => {
       handleCompleteLivenessTurn();
-    }, 1250);
+    }, 1500);
   };
 
   // Paso 2: Captura del frame con giro y envío de ambos frames al backend
@@ -146,7 +208,6 @@ export default function KioskPage() {
       setIsCameraActive(false);
       setLivenessStep('idle');
 
-      // Auto-reset después de 7 segundos para el siguiente colaborador
       setTimeout(() => {
         handleReset();
       }, 7000);
@@ -170,34 +231,44 @@ export default function KioskPage() {
     setIsCameraActive(true);
   };
 
-  const livenessOverlay =
-    livenessStep === 'turn_prompt' && expectedDirection ? (
-      <div className="w-full bg-amber-500/95 text-slate-950 font-extrabold px-4 py-3 rounded-xl shadow-2xl border-2 border-white flex items-center justify-center gap-2.5 animate-pulse text-xs sm:text-sm">
-        {expectedDirection === 'izquierda' ? (
-          <ArrowLeft className="w-5 h-5 shrink-0 stroke-[3]" />
-        ) : (
-          <ArrowRight className="w-5 h-5 shrink-0 stroke-[3]" />
-        )}
-        <span>
-          Gira levemente la cabeza a la {expectedDirection}
+  // HUD compacto superior dentro del visor (nunca cubre el rostro del usuario)
+  const topStepHud = (
+    <div className="inline-flex items-center gap-2.5 backdrop-blur-md bg-slate-900/80 border border-slate-700/80 rounded-2xl px-3 py-1.5 shadow-lg transition-all duration-300 max-w-full">
+      <span
+        className={`w-2 h-2 rounded-full shrink-0 ${
+          livenessStep === 'turn_prompt'
+            ? 'bg-emerald-400 animate-ping'
+            : livenessStep === 'verifying'
+            ? 'bg-blue-400 animate-pulse'
+            : 'bg-emerald-400'
+        }`}
+      />
+      <div className="min-w-0">
+        <span className="text-[11px] sm:text-xs font-semibold text-slate-100 block truncate">
+          {livenessStep === 'turn_prompt' && expectedDirection
+            ? `Paso 2 de 2: Gira levemente a la ${expectedDirection}`
+            : livenessStep === 'verifying'
+            ? 'Validando biometría facial 3D...'
+            : 'Paso 1 de 2: Mira al frente'}
         </span>
       </div>
-    ) : null;
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col justify-between p-4 sm:p-6 font-sans select-none">
-      {/* 1. Encabezado Limpio con Logo Protagonista (h-28 a h-32) - SIN NAVBAR */}
-      <header className="flex flex-col items-center justify-center pt-2 sm:pt-4">
+      {/* 1. Encabezado Limpio con Logo Protagonista */}
+      <header className="flex flex-col items-center justify-center pt-1 sm:pt-3">
         {tenantConfig.logo_url && !logoError ? (
           <img
             src={tenantConfig.logo_url}
             alt={tenantConfig.company_name}
-            className="h-28 sm:h-32 object-contain drop-shadow-md mb-2 transition-all duration-300"
+            className="h-24 sm:h-28 object-contain drop-shadow-md mb-2 transition-all duration-300"
             onError={() => setLogoError(true)}
           />
         ) : (
           <div className="mb-2 flex items-center justify-center">
-            <DefaultLogo className="h-28 w-28 sm:h-32 sm:w-32 text-slate-100" />
+            <DefaultLogo className="h-24 w-24 sm:h-28 sm:w-28 text-slate-100" />
           </div>
         )}
         <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white text-center">
@@ -209,8 +280,8 @@ export default function KioskPage() {
         </p>
       </header>
 
-      {/* 2. Área Central: Visor de Cámara y Controles de Marcaje */}
-      <main className="w-full max-w-md mx-auto my-auto flex flex-col items-center">
+      {/* 2. Área Central: Visor de Cámara y Modal de Prueba de Vida */}
+      <main className="w-full max-w-md mx-auto my-auto flex flex-col items-center py-3">
         {/* Selector de Entrada / Salida */}
         <div className="w-full grid grid-cols-2 gap-3 mb-4">
           <button
@@ -244,7 +315,7 @@ export default function KioskPage() {
 
         {/* Pantalla de Confirmación de Marcaje Exitoso */}
         {successResult ? (
-          <div className="w-full bg-slate-800/90 border border-emerald-500/40 rounded-2xl p-6 text-center shadow-2xl backdrop-blur-sm animate-fade-in">
+          <div className="w-full bg-slate-800/90 border border-emerald-500/40 rounded-2xl p-6 text-center shadow-2xl backdrop-blur-md animate-fade-in">
             <div className="inline-flex p-3 bg-emerald-500/20 text-emerald-400 rounded-full mb-3">
               <CheckCircle2 className="w-12 h-12" />
             </div>
@@ -277,7 +348,7 @@ export default function KioskPage() {
               <div>
                 <span className="text-xs text-slate-400 block">Ubicación Registrada:</span>
                 <span className="text-xs text-slate-300 flex items-start gap-1 mt-0.5">
-                  <MapPin className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" />
+                  <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
                   <span>{successResult.location_address}</span>
                 </span>
               </div>
@@ -292,61 +363,113 @@ export default function KioskPage() {
             </button>
           </div>
         ) : (
-          /* Visor de Cámara y Flujo de Prueba de Vida en 2 Pasos */
-          <div className="w-full bg-slate-800/80 border border-slate-700 rounded-2xl p-4 shadow-xl flex flex-col items-center">
+          /* Visor de Cámara y Modal Glassmorphism de Prueba de Vida en 2 Pasos */
+          <div className="w-full bg-slate-800/75 backdrop-blur-md border border-slate-700/80 rounded-2xl p-3.5 sm:p-4 shadow-2xl flex flex-col items-center">
             {isCameraActive && (
               <div className="w-full">
                 <CameraCapture
                   ref={cameraRef}
                   onCapture={handleStartLivenessScan}
                   isLoading={loading || livenessStep === 'turn_prompt'}
-                  showCaptureButton={livenessStep !== 'turn_prompt'}
+                  showCaptureButton={livenessStep === 'idle'}
                   captureButtonText="Iniciar Escaneo con Prueba de Vida"
                   captureButtonLoadingText="Verificando Identidad y Prueba de Vida..."
-                  overlayContent={livenessOverlay}
+                  topHudContent={topStepHud}
+                  livenessDirection={expectedDirection}
+                  livenessActive={livenessStep === 'turn_prompt'}
                 />
 
-                {/* Botón de confirmación durante el Paso 2 */}
+                {/* MODAL / TARJETA GLASSMORPHISM DE PRUEBA DE VIDA (Paso 2 y Validación) */}
                 {livenessStep === 'turn_prompt' && expectedDirection && (
-                  <button
-                    type="button"
-                    onClick={handleCompleteLivenessTurn}
-                    className="mt-4 w-full py-3.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold rounded-xl transition shadow-lg flex items-center justify-center gap-2 text-sm sm:text-base"
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="mt-3.5 w-full backdrop-blur-md bg-slate-900/85 border border-emerald-500/35 rounded-2xl p-4 shadow-2xl animate-fade-in"
                   >
-                    {expectedDirection === 'izquierda' ? (
-                      <ArrowLeft className="w-5 h-5" />
-                    ) : (
-                      <ArrowRight className="w-5 h-5" />
-                    )}
-                    <span>
-                      Capturando giro a la {expectedDirection}... (Pulsa para confirmar ya)
-                    </span>
-                  </button>
+                    {/* Barra de progreso por pasos */}
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Paso 2 de 2 • Prueba de Vida</span>
+                      </span>
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                        {expectedDirection === 'izquierda' ? '← Izquierda' : 'Derecha →'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 mb-3.5">
+                      <div className="h-1.5 rounded-full bg-emerald-500" />
+                      <div className="h-1.5 rounded-full bg-slate-700 overflow-hidden">
+                        <div className="h-full bg-emerald-400 rounded-full animate-liveness-progress" />
+                      </div>
+                    </div>
+
+                    {/* Guía visual con SVG animado + Instrucción de alto contraste */}
+                    <div className="flex items-center gap-3.5">
+                      <LivenessDirectionSvg direction={expectedDirection} />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm sm:text-base font-bold text-white leading-snug">
+                          Gira levemente a la {expectedDirection}
+                        </p>
+                        <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                          Mantén tu rostro visible en el visor; la captura 3D es automática.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Acción táctil opcional sin colores estridentes */}
+                    <button
+                      type="button"
+                      onClick={handleCompleteLivenessTurn}
+                      className="mt-3.5 w-full py-2.5 px-4 bg-slate-800/90 hover:bg-slate-700/90 border border-slate-600/80 text-slate-100 font-semibold rounded-xl transition active:scale-[0.99] flex items-center justify-center gap-2 text-xs sm:text-sm"
+                    >
+                      <ScanFace className="w-4 h-4 text-emerald-400" />
+                      <span>Capturar giro ahora</span>
+                    </button>
+                  </div>
+                )}
+
+                {livenessStep === 'verifying' && (
+                  <div className="mt-3.5 w-full backdrop-blur-md bg-slate-900/85 border border-slate-700/80 rounded-2xl p-4 shadow-xl flex items-center gap-3 animate-fade-in">
+                    <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
+                      <RefreshCw className="w-5 h-5 animate-spin" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold text-white">
+                        Verificando identidad y movimiento 3D...
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        Validando huella facial contra colaboradores activos
+                      </p>
+                    </div>
+                  </div>
                 )}
               </div>
             )}
 
-            {/* Mensajes de Alerta / Error */}
+            {/* Mensajes de Alerta / Error (Tonos rose integrados al sistema) */}
             {errorMessage && (
-              <div className="w-full mt-4 p-3 bg-rose-500/20 border border-rose-500/40 text-rose-300 rounded-xl flex items-start gap-2 text-xs sm:text-sm">
+              <div className="w-full mt-3.5 p-3.5 backdrop-blur-md bg-rose-500/15 border border-rose-500/35 text-rose-200 rounded-2xl flex items-start gap-2.5 text-xs sm:text-sm animate-fade-in">
                 <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-rose-400" />
                 <div className="flex-1">
-                  <p className="font-semibold">Verificación rechazada</p>
-                  <p className="opacity-90">{errorMessage}</p>
+                  <p className="font-bold text-rose-100">Verificación no completada</p>
+                  <p className="text-rose-200/90 mt-0.5">{errorMessage}</p>
                 </div>
               </div>
             )}
 
-            {/* Indicador de GPS y Estado Anti-Spoofing */}
-            <div className="w-full mt-3 flex items-center justify-between text-xs text-slate-400 px-1">
-              <span className="flex items-center gap-1">
+            {/* Indicador inferior de GPS y Progreso */}
+            <div className="w-full mt-3 pt-2.5 border-t border-slate-700/60 flex items-center justify-between text-xs text-slate-400 px-0.5">
+              <span className="flex items-center gap-1.5">
                 <MapPin className={`w-3.5 h-3.5 ${gpsLocation ? 'text-emerald-400' : 'text-amber-400'}`} />
-                {gpsLocation ? 'GPS Calibrado' : 'Ubicación On-Premise'}
+                <span>{gpsLocation ? 'GPS Calibrado' : 'Ubicación On-Premise'}</span>
               </span>
-              <span className="text-emerald-400/90 font-medium">
+              <span className="text-emerald-400 font-semibold">
                 {livenessStep === 'turn_prompt'
-                  ? 'Paso 2/2: Giro 3D...'
-                  : 'Paso 1/2: Rostro Frontal'}
+                  ? 'Paso 2 de 2 • Giro activo'
+                  : livenessStep === 'verifying'
+                  ? 'Procesando...'
+                  : 'Paso 1 de 2 • Mira al frente'}
               </span>
             </div>
           </div>
@@ -354,7 +477,7 @@ export default function KioskPage() {
       </main>
 
       {/* 3. Pie de Página Discreto con Enlace a Acceso Administrativo */}
-      <footer className="text-center pt-4 pb-2 text-xs text-slate-500">
+      <footer className="text-center pt-3 pb-1 text-xs text-slate-500">
         <p className="mb-1">
           Terminal On-Premise 100% Local &bull; Anti-Spoofing YuNet + SFace
         </p>
