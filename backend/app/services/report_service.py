@@ -38,7 +38,7 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
 from app.config import settings
-from app.models import Empleado, Asistencia, ConfiguracionTenant
+from app.models import Empleado, Asistencia, ConfiguracionTenant, Empresa
 
 logger = logging.getLogger("report_service")
 
@@ -69,7 +69,7 @@ def format_source_label(source: Optional[str]) -> str:
     return SOURCE_LABELS.get(source, source)
 
 
-def get_available_report_periods(db: Session) -> List[Dict[str, Any]]:
+def get_available_report_periods(db: Session, empresa_id: Optional[int] = None) -> List[Dict[str, Any]]:
     """
     Retorna únicamente los meses y años que cuentan con al menos un registro real
     en la tabla asistencias, ordenados del más reciente al más antiguo.
@@ -77,12 +77,16 @@ def get_available_report_periods(db: Session) -> List[Dict[str, Any]]:
     year_col = extract("year", Asistencia.timestamp)
     month_col = extract("month", Asistencia.timestamp)
 
+    query = db.query(
+        year_col.label("year"),
+        month_col.label("month"),
+        func.count(Asistencia.id).label("records_count"),
+    )
+    if empresa_id is not None:
+        query = query.filter(Asistencia.empresa_id == empresa_id)
+
     rows = (
-        db.query(
-            year_col.label("year"),
-            month_col.label("month"),
-            func.count(Asistencia.id).label("records_count"),
-        )
+        query
         .group_by(year_col, month_col)
         .order_by(year_col.desc(), month_col.desc())
         .all()
@@ -109,7 +113,9 @@ def get_available_report_periods(db: Session) -> List[Dict[str, Any]]:
     return periods
 
 
-def build_monthly_report_data(db: Session, year: int, month: int) -> Dict[str, Any]:
+def build_monthly_report_data(
+    db: Session, year: int, month: int, empresa_id: Optional[int] = None
+) -> Dict[str, Any]:
     """
     Calcula el corte mensual exacto considerando fechas de alta y baja de cada colaborador:
     - Rango calendario: día 1 00:00:00 hasta último día del mes (28/29/30/31) 23:59:59.999999
@@ -122,22 +128,29 @@ def build_monthly_report_data(db: Session, year: int, month: int) -> Dict[str, A
     fin_mes = datetime(year, month, last_day, 23, 59, 59, 999999)
     fin_mes_display = datetime(year, month, last_day, 23, 59, 59)
 
-    tenant = db.query(ConfiguracionTenant).first()
-    company_name = tenant.company_name if tenant else "Control de Asistencia Biométrico"
-    logo_url = (tenant.logo_url or "").strip() if tenant else ""
-    primary_color = (tenant.primary_color or "#2563eb").strip() if tenant else "#2563eb"
+    empresa = db.query(Empresa).filter(Empresa.id == empresa_id).first() if empresa_id is not None else None
+    if empresa:
+        company_name = empresa.name
+        logo_url = (empresa.logo_url or "").strip()
+        primary_color = (empresa.primary_color or "#2563eb").strip()
+    else:
+        tenant = db.query(ConfiguracionTenant).first()
+        company_name = tenant.company_name if tenant else "Control de Asistencia Biométrico"
+        logo_url = (tenant.logo_url or "").strip() if tenant else ""
+        primary_color = (tenant.primary_color or "#2563eb").strip() if tenant else "#2563eb"
 
-    all_employees: List[Empleado] = (
-        db.query(Empleado).order_by(Empleado.employee_code.asc()).all()
-    )
+    emp_query = db.query(Empleado)
+    if empresa_id is not None:
+        emp_query = emp_query.filter(Empleado.empresa_id == empresa_id)
+    all_employees: List[Empleado] = emp_query.order_by(Empleado.employee_code.asc()).all()
 
     # Pre-cargar todas las asistencias del mes calendario en una sola consulta indexada
-    month_attendances: List[Asistencia] = (
-        db.query(Asistencia)
-        .filter(Asistencia.timestamp >= inicio_mes, Asistencia.timestamp <= fin_mes)
-        .order_by(Asistencia.timestamp.asc())
-        .all()
+    att_query = db.query(Asistencia).filter(
+        Asistencia.timestamp >= inicio_mes, Asistencia.timestamp <= fin_mes
     )
+    if empresa_id is not None:
+        att_query = att_query.filter(Asistencia.empresa_id == empresa_id)
+    month_attendances: List[Asistencia] = att_query.order_by(Asistencia.timestamp.asc()).all()
 
     att_by_emp: Dict[int, List[Asistencia]] = {}
     for att in month_attendances:
@@ -217,6 +230,9 @@ def build_monthly_report_data(db: Session, year: int, month: int) -> Dict[str, A
                     "status_label": "Entrada" if att.status == "IN" else "Salida",
                     "source": att.source,
                     "source_label": format_source_label(att.source),
+                    "latitude": att.latitude,
+                    "longitude": att.longitude,
+                    "maps_url": att.maps_url,
                     "location_address": att.location_address or "Sin dirección registrada",
                 }
             )
@@ -579,6 +595,15 @@ def generate_monthly_pdf_bytes(report_data: Dict[str, Any], owner_password: str)
                 f"<font color='{tipo_color}'><b>{xml_escape(d['status_label'])}</b></font>",
                 cell_style,
             )
+            loc_html = xml_escape(d["location_address"])
+            if d.get("maps_url") and d.get("latitude") is not None and d.get("longitude") is not None:
+                coords_str = f"{d['latitude']:.6f}, {d['longitude']:.6f}"
+                safe_url = xml_escape(d["maps_url"])
+                loc_html += (
+                    f"<br/><font size='6.8' color='#2563eb'>"
+                    f"<link href='{safe_url}'>Google Maps ({coords_str})</link>"
+                    f"</font>"
+                )
             det_rows.append(
                 [
                     Paragraph(xml_escape(d["employee_code"]), cell_bold_style),
@@ -588,7 +613,7 @@ def generate_monthly_pdf_bytes(report_data: Dict[str, Any], owner_password: str)
                     d["timestamp"].strftime("%H:%M:%S"),
                     tipo_para,
                     d["source_label"],
-                    Paragraph(xml_escape(d["location_address"]), cell_style),
+                    Paragraph(loc_html, cell_style),
                 ]
             )
 
@@ -745,6 +770,7 @@ def generate_monthly_excel_bytes(report_data: Dict[str, Any]) -> bytes:
         "Tipo (Entrada/Salida)",
         "Origen",
         "Dirección",
+        "Google Maps / Coordenadas",
     ]
     ws.append(headers)
 
@@ -760,6 +786,7 @@ def generate_monthly_excel_bytes(report_data: Dict[str, Any]) -> bytes:
         ts: datetime = row["timestamp"]
         created_dt: datetime = row["created_at"]
 
+        maps_url = row.get("maps_url")
         ws.append(
             [
                 row["employee_code"],
@@ -771,6 +798,7 @@ def generate_monthly_excel_bytes(report_data: Dict[str, Any]) -> bytes:
                 row["status_label"],
                 row["source_label"],
                 row["location_address"],
+                maps_url or "Sin coordenadas GPS",
             ]
         )
 
@@ -798,13 +826,17 @@ def generate_monthly_excel_bytes(report_data: Dict[str, Any]) -> bytes:
                 else:
                     c.fill = out_fill
                     c.font = out_font
+            elif col_idx == 10 and maps_url:
+                c.hyperlink = maps_url
+                c.font = Font(name="Calibri", size=10.5, color="2563EB", underline="single")
+                c.alignment = Alignment(horizontal="left", vertical="center")
             else:
                 c.alignment = Alignment(horizontal="left", vertical="center")
 
         ws.row_dimensions[idx].height = 20
 
     last_detail_row = max(1, len(report_data["detail_rows"]) + 1)
-    ws.auto_filter.ref = f"A1:I{last_detail_row}"
+    ws.auto_filter.ref = f"A1:J{last_detail_row}"
     ws.freeze_panes = "A2"
     _auto_adjust_columns(ws)
 

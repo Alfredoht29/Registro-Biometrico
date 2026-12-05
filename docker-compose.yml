@@ -12,7 +12,7 @@ services:
       - POSTGRES_APP_USER=${POSTGRES_APP_USER:-biometric_app}
       - POSTGRES_APP_PASSWORD=${POSTGRES_APP_PASSWORD:-BiometricApp2026!}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_HOST_PORT:-5433}:5432"
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
       - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
@@ -58,6 +58,10 @@ services:
       - ADMIN_MASTER_RECOVERY_PASSWORD=${ADMIN_MASTER_RECOVERY_PASSWORD:-MasterRecoverySecret2026!}
       - DEFAULT_ADMIN_USER=${DEFAULT_ADMIN_USER:-admin}
       - DEFAULT_ADMIN_PASS=${DEFAULT_ADMIN_PASS:-Admin2026!}
+      - SUPERADMIN_USER=${SUPERADMIN_USER:-superadmin}
+      - SUPERADMIN_PASS=${SUPERADMIN_PASS:-SuperAdmin2026!}
+      - DEFAULT_TENANT_SUBDOMAIN=${DEFAULT_TENANT_SUBDOMAIN:-principal}
+      - APP_TIMEZONE=${APP_TIMEZONE:-America/Mexico_City}
       - FACE_SIMILARITY_THRESHOLD=${FACE_SIMILARITY_THRESHOLD:-0.50}
       - MINMOE_HOST=${MINMOE_HOST:-192.168.1.100}
       - MINMOE_USER=${MINMOE_USER:-admin}
@@ -72,9 +76,28 @@ services:
     container_name: biometric_frontend
     restart: unless-stopped
     ports:
-      - "80:80"
       - "3000:80"
     depends_on:
+      - backend
+    networks:
+      - biometric_net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: biometric_caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - APP_DOMAIN=${APP_DOMAIN:-dominio.com}
+      - CADDY_TLS=${CADDY_TLS:-internal}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy_data:/data
+      - ./data/caddy_config:/config
+    depends_on:
+      - frontend
       - backend
     networks:
       - biometric_net

@@ -3,13 +3,18 @@ import {
   Users,
   ClipboardList,
   Sliders,
+  Clock,
   LogOut,
   Calendar,
   Filter,
   CheckCircle2,
   XCircle,
+  AlertTriangle,
   Plus,
   UserX,
+  UserCheck,
+  Edit3,
+  Trash2,
   Search,
   ExternalLink,
   MapPin,
@@ -20,14 +25,48 @@ import {
   FileSpreadsheet,
   Lock,
   ChevronDown,
-  Check
+  Check,
+  MessageSquarePlus,
 } from 'lucide-react';
 import { api } from '../services/api';
 import CameraCapture from '../components/CameraCapture';
 import DefaultLogo from '../components/DefaultLogo';
 
 /**
- * Componente Select personalizado acorde al sistema de diseño (reemplaza el <select> nativo del SO).
+ * Modal nativo <dialog> accesible usando showModal() sin role="dialog" ni aria-modal redundantes.
+ */
+function NativeDialog({ open, onClose, titleId, children, maxWidth = 'max-w-lg' }) {
+  const dialogRef = useRef(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      dialog.showModal();
+    } else if (!open && dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onClose={() => {
+        if (dialogRef.current) {
+          dialogRef.current.returnValue = '';
+        }
+        if (onClose) onClose();
+      }}
+      className={`w-full ${maxWidth} rounded-2xl p-0 bg-white text-slate-800 border border-slate-200 shadow-2xl`}
+    >
+      {open && <div className="p-6 max-h-[90vh] overflow-y-auto">{children}</div>}
+    </dialog>
+  );
+}
+
+/**
+ * Componente Select personalizado acorde al sistema de diseño.
  */
 function SystemSelect({
   value,
@@ -171,28 +210,53 @@ const STATUS_FILTER_OPTIONS = [
   { value: 'ALL', label: 'Todos los tipos (Entradas y Salidas)' },
   { value: 'IN', label: 'Solo Entradas (IN)' },
   { value: 'OUT', label: 'Solo Salidas (OUT)' },
+  { value: 'LATE', label: 'Solo Entradas con Retardo' },
 ];
 
+function formatTimeHHMM(timeStr) {
+  if (!timeStr) return '';
+  return String(timeStr).slice(0, 5);
+}
+
 export default function AdminDashboardPage({ onLogout }) {
-  const [activeSection, setActiveSection] = useState('attendance'); // 'attendance', 'employees', 'whitelabel'
+  const [activeSection, setActiveSection] = useState('attendance'); // 'attendance', 'employees', 'schedules', 'whitelabel'
   const [tenantConfig, setTenantConfig] = useState({
-    company_name: 'Sistema Biométrico On-Premise',
+    company_name: 'Sistema Biométrico',
     logo_url: '',
     primary_color: '#2563eb',
   });
 
-  // Datos
+  // Licencias de la empresa
+  const [licenseStatus, setLicenseStatus] = useState({
+    active_count: 0,
+    dismissed_count: 0,
+    employee_limit: null,
+    plan_name: null,
+    status: 'ACTIVE',
+    can_add: true,
+  });
+
+  // Datos principales
   const [attendanceLogs, setAttendanceLogs] = useState([]);
   const [employees, setEmployees] = useState([]);
+  const [schedules, setSchedules] = useState([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [loadingEmployees, setLoadingEmployees] = useState(false);
+  const [loadingSchedules, setLoadingSchedules] = useState(false);
 
   // Filtros de Asistencia
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [searchEmployee, setSearchEmployee] = useState('');
 
-  // Exportaciones Mensuales Dinámicas (solo periodos con registros reales)
-  const [availablePeriods, setAvailablePeriods] = useState([]); // [{ year, month, key, label, records_count }]
+  // Modal Justificación de Retraso
+  const [justifyModalOpen, setJustifyModalOpen] = useState(false);
+  const [selectedAttForJustify, setSelectedAttForJustify] = useState(null);
+  const [justificacionInput, setJustificacionInput] = useState('');
+  const [justifyingLoading, setJustifyingLoading] = useState(false);
+  const [justifyError, setJustifyError] = useState(null);
+
+  // Exportaciones Mensuales Dinámicas
+  const [availablePeriods, setAvailablePeriods] = useState([]);
   const [selectedPeriodKey, setSelectedPeriodKey] = useState('');
   const [loadingPeriods, setLoadingPeriods] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -205,16 +269,57 @@ export default function AdminDashboardPage({ onLogout }) {
   const [selectedEmpForDismiss, setSelectedEmpForDismiss] = useState(null);
   const [dismissReason, setDismissReason] = useState('');
   const [dismissError, setDismissError] = useState(null);
-  const [configError, setConfigError] = useState(null);
+  const [empActionFeedback, setEmpActionFeedback] = useState(null);
+
+  // Modal Editar Empleado / Horario
+  const [editEmpModalOpen, setEditEmpModalOpen] = useState(false);
+  const [selectedEmpForEdit, setSelectedEmpForEdit] = useState(null);
+  const [editEmpForm, setEditEmpForm] = useState({
+    employee_code: '',
+    first_name: '',
+    last_name: '',
+    horario_id: '',
+  });
+  const [savingEmpEdit, setSavingEmpEdit] = useState(false);
+  const [editEmpError, setEditEmpError] = useState(null);
 
   // Formulario Nuevo Empleado
   const [newCode, setNewCode] = useState('');
   const [newFirstName, setNewFirstName] = useState('');
   const [newLastName, setNewLastName] = useState('');
+  const [newHorarioId, setNewHorarioId] = useState('');
   const [capturedPhotoBase64, setCapturedPhotoBase64] = useState(null);
   const [enrollMode, setEnrollMode] = useState('camera');
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState(null);
+
+  // Modal Crear / Editar Horario
+  const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
+  const [editingSchedule, setEditingSchedule] = useState(null);
+  const [scheduleForm, setScheduleForm] = useState({
+    name: '',
+    entry_time: '09:00',
+    tolerance_minutes: 10,
+    is_default: false,
+  });
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [scheduleError, setScheduleError] = useState(null);
+
+  // Edición rápida de horario por defecto del Tenant
+  const [quickEntryTime, setQuickEntryTime] = useState('09:00');
+  const [quickTolerance, setQuickTolerance] = useState(10);
+  const [savingQuickSchedule, setSavingQuickSchedule] = useState(false);
+  const [quickScheduleFeedback, setQuickScheduleFeedback] = useState(null);
+
+  // Formulario Whitelabel
+  const [companyNameInput, setCompanyNameInput] = useState('');
+  const [logoUrlInput, setLogoUrlInput] = useState('');
+  const [primaryColorInput, setPrimaryColorInput] = useState('#2563eb');
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configSuccess, setConfigSuccess] = useState(null);
+  const [configError, setConfigError] = useState(null);
+  const [logoError, setLogoError] = useState(false);
+  const [previewLogoError, setPreviewLogoError] = useState(false);
 
   const handlePhotoFileUpload = (e) => {
     const file = e.target.files && e.target.files[0];
@@ -232,14 +337,6 @@ export default function AdminDashboardPage({ onLogout }) {
     }
   };
 
-  // Formulario Whitelabel
-  const [companyNameInput, setCompanyNameInput] = useState('');
-  const [logoUrlInput, setLogoUrlInput] = useState('');
-  const [savingConfig, setSavingConfig] = useState(false);
-  const [configSuccess, setConfigSuccess] = useState(null);
-  const [logoError, setLogoError] = useState(false);
-  const [previewLogoError, setPreviewLogoError] = useState(false);
-
   useEffect(() => {
     setLogoError(false);
   }, [tenantConfig.logo_url]);
@@ -251,16 +348,30 @@ export default function AdminDashboardPage({ onLogout }) {
   useEffect(() => {
     loadTenantConfig();
     loadAttendanceData();
-    loadEmployees();
+    loadEmployeesAndLicenses();
+    loadSchedules();
   }, []);
+
+  const applyPrimaryColorCssVar = (hexColor) => {
+    const safeColor = hexColor || '#2563eb';
+    document.documentElement.style.setProperty('--primary-color', safeColor);
+  };
 
   const loadTenantConfig = async () => {
     try {
       const cfg = await api.getConfig();
       if (cfg) {
-        setTenantConfig(cfg);
-        setCompanyNameInput(cfg.company_name);
+        const resolvedName = cfg.name || cfg.company_name || 'Sistema Biométrico';
+        const resolvedColor = cfg.primary_color || '#2563eb';
+        setTenantConfig({
+          ...cfg,
+          company_name: resolvedName,
+          primary_color: resolvedColor,
+        });
+        setCompanyNameInput(resolvedName);
         setLogoUrlInput(cfg.logo_url || '');
+        setPrimaryColorInput(resolvedColor);
+        applyPrimaryColorCssVar(resolvedColor);
       }
     } catch (e) {
       console.warn('Error cargando config:', e);
@@ -296,7 +407,7 @@ export default function AdminDashboardPage({ onLogout }) {
         api.getAttendanceLogs(150),
         loadAvailablePeriods(),
       ]);
-      setAttendanceLogs(logs);
+      setAttendanceLogs(logs || []);
     } catch (e) {
       console.error('Error cargando asistencias:', e);
     } finally {
@@ -304,15 +415,76 @@ export default function AdminDashboardPage({ onLogout }) {
     }
   };
 
-  const loadEmployees = async () => {
+  const loadEmployeesAndLicenses = async () => {
     setLoadingEmployees(true);
     try {
-      const emps = await api.getEmployees(true);
-      setEmployees(emps);
+      const [emps, lic] = await Promise.all([
+        api.getEmployees(true),
+        api.getLicenseStatus(),
+      ]);
+      setEmployees(emps || []);
+      if (lic) {
+        setLicenseStatus(lic);
+      }
     } catch (e) {
-      console.error('Error cargando empleados:', e);
+      console.error('Error cargando empleados y licencias:', e);
     } finally {
       setLoadingEmployees(false);
+    }
+  };
+
+  const loadSchedules = async () => {
+    setLoadingSchedules(true);
+    try {
+      const data = await api.getSchedules();
+      const list = data || [];
+      setSchedules(list);
+      const def = list.find((s) => s.is_default) || list[0] || null;
+      if (def) {
+        setQuickEntryTime(formatTimeHHMM(def.entry_time) || '09:00');
+        setQuickTolerance(def.tolerance_minutes ?? 10);
+      }
+    } catch (e) {
+      console.error('Error cargando horarios:', e);
+    } finally {
+      setLoadingSchedules(false);
+    }
+  };
+
+  const handleSaveQuickDefaultSchedule = async (e) => {
+    e.preventDefault();
+    setSavingQuickSchedule(true);
+    setQuickScheduleFeedback(null);
+    try {
+      const currentDefault = schedules.find((s) => s.is_default) || schedules[0] || null;
+      if (currentDefault) {
+        await api.updateSchedule(currentDefault.id, {
+          name: currentDefault.name || 'Horario General',
+          entry_time: quickEntryTime,
+          tolerance_minutes: Number(quickTolerance),
+          is_default: true,
+        });
+      } else {
+        await api.createSchedule({
+          name: 'Horario General',
+          entry_time: quickEntryTime,
+          tolerance_minutes: Number(quickTolerance),
+          is_default: true,
+        });
+      }
+      await Promise.all([loadSchedules(), loadEmployeesAndLicenses()]);
+      setQuickScheduleFeedback({
+        type: 'success',
+        text: `Horario por defecto actualizado (${quickEntryTime} hrs, ${quickTolerance} min de tolerancia).`,
+      });
+      setTimeout(() => setQuickScheduleFeedback(null), 4000);
+    } catch (err) {
+      setQuickScheduleFeedback({
+        type: 'error',
+        text: err.message || 'No se pudo actualizar el horario por defecto.',
+      });
+    } finally {
+      setSavingQuickSchedule(false);
     }
   };
 
@@ -365,6 +537,42 @@ export default function AdminDashboardPage({ onLogout }) {
     }
   };
 
+  // Justificar retardo
+  const openJustifyModal = (log) => {
+    setSelectedAttForJustify(log);
+    setJustificacionInput('');
+    setJustifyError(null);
+    setJustifyModalOpen(true);
+  };
+
+  const handleJustifySubmit = async (e) => {
+    e.preventDefault();
+    if (!selectedAttForJustify) return;
+    if (justificacionInput.trim().length < 3) {
+      setJustifyError('Escribe una justificación breve (mínimo 3 caracteres).');
+      return;
+    }
+    setJustifyingLoading(true);
+    setJustifyError(null);
+    try {
+      const updated = await api.justifyAttendance(
+        selectedAttForJustify.id,
+        justificacionInput.trim()
+      );
+      setAttendanceLogs((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+      setJustifyModalOpen(false);
+      setSelectedAttForJustify(null);
+      setJustificacionInput('');
+    } catch (err) {
+      setJustifyError(err.message || 'No se pudo guardar la justificación.');
+    } finally {
+      setJustifyingLoading(false);
+    }
+  };
+
+  // Crear empleado
   const handleCreateEmployee = async (e) => {
     e.preventDefault();
     if (!capturedPhotoBase64) {
@@ -380,32 +588,71 @@ export default function AdminDashboardPage({ onLogout }) {
         first_name: newFirstName.trim(),
         last_name: newLastName.trim(),
         image_base64: capturedPhotoBase64,
+        horario_id: newHorarioId !== '' ? Number(newHorarioId) : null,
       });
 
       setShowCreateModal(false);
       setNewCode('');
       setNewFirstName('');
       setNewLastName('');
+      setNewHorarioId('');
       setCapturedPhotoBase64(null);
-      await loadEmployees();
+      setEmpActionFeedback({
+        type: 'success',
+        text: 'Colaborador enrolado correctamente.',
+      });
+      await loadEmployeesAndLicenses();
     } catch (err) {
       const msg = err.message || 'Error al enrolar empleado';
       setCreateError(msg);
-      if (
-        msg.includes('401') ||
-        msg.toLowerCase().includes('expirad') ||
-        msg.toLowerCase().includes('inválid') ||
-        msg.toLowerCase().includes('sesión')
-      ) {
-        setTimeout(() => {
-          if (onLogout) onLogout();
-        }, 1800);
+      if (err.status === 401 && onLogout) {
+        setTimeout(() => onLogout(), 1500);
       }
     } finally {
       setCreateLoading(false);
     }
   };
 
+  // Editar empleado / horario
+  const openEditEmployeeModal = (emp) => {
+    setSelectedEmpForEdit(emp);
+    setEditEmpError(null);
+    setEditEmpForm({
+      employee_code: emp.employee_code || '',
+      first_name: emp.first_name || '',
+      last_name: emp.last_name || '',
+      horario_id: emp.horario_id ? String(emp.horario_id) : '',
+    });
+    setEditEmpModalOpen(true);
+  };
+
+  const handleSaveEmployeeEdit = async (e) => {
+    e.preventDefault();
+    if (!selectedEmpForEdit) return;
+    setSavingEmpEdit(true);
+    setEditEmpError(null);
+    try {
+      await api.updateEmployee(selectedEmpForEdit.id, {
+        employee_code: editEmpForm.employee_code.trim(),
+        first_name: editEmpForm.first_name.trim(),
+        last_name: editEmpForm.last_name.trim(),
+        horario_id: editEmpForm.horario_id !== '' ? Number(editEmpForm.horario_id) : null,
+      });
+      setEditEmpModalOpen(false);
+      setSelectedEmpForEdit(null);
+      setEmpActionFeedback({
+        type: 'success',
+        text: 'Datos y horario del colaborador actualizados.',
+      });
+      await loadEmployeesAndLicenses();
+    } catch (err) {
+      setEditEmpError(err.message || 'No se pudo actualizar el colaborador.');
+    } finally {
+      setSavingEmpEdit(false);
+    }
+  };
+
+  // Dar de baja
   const handleDismissEmployee = async (e) => {
     e.preventDefault();
     if (!selectedEmpForDismiss) return;
@@ -420,12 +667,94 @@ export default function AdminDashboardPage({ onLogout }) {
       setShowDismissModal(false);
       setSelectedEmpForDismiss(null);
       setDismissReason('');
-      await loadEmployees();
+      setEmpActionFeedback({
+        type: 'success',
+        text: 'Baja registrada. La licencia ha quedado disponible.',
+      });
+      await loadEmployeesAndLicenses();
     } catch (err) {
       setDismissError(err.message || 'No fue posible registrar la baja del colaborador.');
     }
   };
 
+  // Reactivar empleado
+  const handleReactivateEmployee = async (emp) => {
+    setEmpActionFeedback(null);
+    try {
+      await api.reactivateEmployee(emp.id);
+      setEmpActionFeedback({
+        type: 'success',
+        text: `Colaborador "${emp.full_name}" reactivado correctamente.`,
+      });
+      await loadEmployeesAndLicenses();
+    } catch (err) {
+      setEmpActionFeedback({
+        type: 'error',
+        text: err.message || 'No se pudo reactivar al colaborador.',
+      });
+    }
+  };
+
+  // CRUD Horarios
+  const openCreateScheduleModal = () => {
+    setEditingSchedule(null);
+    setScheduleError(null);
+    setScheduleForm({
+      name: '',
+      entry_time: '09:00',
+      tolerance_minutes: 10,
+      is_default: schedules.length === 0,
+    });
+    setScheduleModalOpen(true);
+  };
+
+  const openEditScheduleModal = (sched) => {
+    setEditingSchedule(sched);
+    setScheduleError(null);
+    setScheduleForm({
+      name: sched.name || '',
+      entry_time: formatTimeHHMM(sched.entry_time) || '09:00',
+      tolerance_minutes: sched.tolerance_minutes ?? 10,
+      is_default: Boolean(sched.is_default),
+    });
+    setScheduleModalOpen(true);
+  };
+
+  const handleSaveSchedule = async (e) => {
+    e.preventDefault();
+    setSavingSchedule(true);
+    setScheduleError(null);
+    try {
+      const payload = {
+        name: scheduleForm.name.trim(),
+        entry_time: scheduleForm.entry_time,
+        tolerance_minutes: Number(scheduleForm.tolerance_minutes),
+        is_default: Boolean(scheduleForm.is_default),
+      };
+      if (editingSchedule) {
+        await api.updateSchedule(editingSchedule.id, payload);
+      } else {
+        await api.createSchedule(payload);
+      }
+      setScheduleModalOpen(false);
+      await Promise.all([loadSchedules(), loadEmployeesAndLicenses()]);
+    } catch (err) {
+      setScheduleError(err.message || 'No se pudo guardar el horario.');
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
+  const handleDeleteSchedule = async (sched) => {
+    try {
+      await api.deleteSchedule(sched.id);
+      await Promise.all([loadSchedules(), loadEmployeesAndLicenses()]);
+    } catch (err) {
+      alert(err.message || 'No se pudo eliminar el horario.');
+    }
+  };
+
+  // Guardar Whitelabel
   const handleSaveWhitelabel = async (e) => {
     e.preventDefault();
     setSavingConfig(true);
@@ -434,11 +763,20 @@ export default function AdminDashboardPage({ onLogout }) {
 
     try {
       const updated = await api.updateConfig({
+        name: companyNameInput.trim(),
         company_name: companyNameInput.trim(),
         logo_url: logoUrlInput.trim(),
+        primary_color: primaryColorInput,
       });
-      setTenantConfig(updated);
-      setConfigSuccess('Configuración de personalización guardada correctamente.');
+      const resolvedName = updated.name || updated.company_name || companyNameInput.trim();
+      const resolvedColor = updated.primary_color || primaryColorInput;
+      setTenantConfig({
+        ...updated,
+        company_name: resolvedName,
+        primary_color: resolvedColor,
+      });
+      applyPrimaryColorCssVar(resolvedColor);
+      setConfigSuccess('Configuración corporativa guardada correctamente.');
       setTimeout(() => setConfigSuccess(null), 3000);
     } catch (err) {
       setConfigError(err.message || 'No se pudo actualizar la configuración corporativa.');
@@ -447,15 +785,37 @@ export default function AdminDashboardPage({ onLogout }) {
     }
   };
 
-  // Filtrado de registros de asistencia
+  // Filtrado de registros de asistencia (incluyendo mes/año seleccionado)
   const filteredLogs = attendanceLogs.filter((log) => {
-    const matchesStatus = filterStatus === 'ALL' || log.status === filterStatus;
+    const matchesStatus =
+      filterStatus === 'ALL'
+        ? true
+        : filterStatus === 'LATE'
+        ? log.status === 'IN' && Boolean(log.is_late)
+        : log.status === filterStatus;
     const matchesSearch =
       !searchEmployee ||
       (log.employee_name && log.employee_name.toLowerCase().includes(searchEmployee.toLowerCase())) ||
       (log.employee_code && log.employee_code.toLowerCase().includes(searchEmployee.toLowerCase()));
-    return matchesStatus && matchesSearch;
+    const matchesPeriod = !selectedPeriodKey
+      ? true
+      : (() => {
+          const dt = new Date(log.timestamp);
+          if (Number.isNaN(dt.getTime())) return true;
+          const logKey = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+          return logKey === selectedPeriodKey;
+        })();
+    return matchesStatus && matchesSearch && matchesPeriod;
   });
+
+  const isAtLicenseLimit =
+    licenseStatus.employee_limit !== null &&
+    licenseStatus.employee_limit !== undefined &&
+    licenseStatus.active_count >= licenseStatus.employee_limit;
+  const isSubscriptionSuspended = licenseStatus.status !== 'ACTIVE';
+  const licenseBlocked = isAtLicenseLimit || isSubscriptionSuspended;
+
+  const defaultSchedule = schedules.find((s) => s.is_default) || null;
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col font-sans text-slate-800">
@@ -478,7 +838,7 @@ export default function AdminDashboardPage({ onLogout }) {
                 {tenantConfig.company_name}
               </span>
               <span className="text-[10px] sm:text-xs text-slate-400 block -mt-1 font-mono">
-                Panel de Administración On-Premise
+                Panel Administrativo • {licenseStatus.plan_name || 'Multi-Tenant'}
               </span>
             </div>
           </div>
@@ -496,6 +856,7 @@ export default function AdminDashboardPage({ onLogout }) {
             </a>
 
             <button
+              type="button"
               onClick={onLogout}
               className="flex items-center gap-1.5 text-xs font-semibold bg-rose-600/90 hover:bg-rose-500 text-white px-3 py-1.5 rounded-lg transition shadow"
             >
@@ -509,12 +870,18 @@ export default function AdminDashboardPage({ onLogout }) {
       {/* 2. Cuerpo del Dashboard: Sidebar de Navegación + Contenido */}
       <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 flex flex-col md:flex-row gap-6">
         {/* Sidebar */}
-        <aside className="w-full md:w-64 shrink-0 space-y-1">
+        <aside className="w-full md:w-64 shrink-0 space-y-1.5">
           <button
+            type="button"
             onClick={() => setActiveSection('attendance')}
+            style={
+              activeSection === 'attendance'
+                ? { backgroundColor: 'var(--primary-color, #2563eb)' }
+                : undefined
+            }
             className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-semibold text-sm transition text-left ${
               activeSection === 'attendance'
-                ? 'bg-blue-600 text-white shadow-md'
+                ? 'text-white shadow-md'
                 : 'bg-white text-slate-600 hover:bg-slate-50 border border-slate-200'
             }`}
           >
@@ -523,22 +890,67 @@ export default function AdminDashboardPage({ onLogout }) {
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveSection('employees')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-semibold text-sm transition text-left ${
+            style={
               activeSection === 'employees'
-                ? 'bg-blue-600 text-white shadow-md'
+                ? { backgroundColor: 'var(--primary-color, #2563eb)' }
+                : undefined
+            }
+            className={`w-full flex items-center justify-between gap-2 px-4 py-3 rounded-xl font-semibold text-sm transition text-left ${
+              activeSection === 'employees'
+                ? 'text-white shadow-md'
                 : 'bg-white text-slate-600 hover:bg-slate-50 border border-slate-200'
             }`}
           >
-            <Users className="w-5 h-5" />
-            <span>Colaboradores y Bajas</span>
+            <div className="flex items-center gap-3">
+              <Users className="w-5 h-5" />
+              <span>Colaboradores</span>
+            </div>
+            <span
+              className={`text-[11px] font-mono px-2 py-0.5 rounded-full ${
+                activeSection === 'employees'
+                  ? 'bg-white/20 text-white'
+                  : isAtLicenseLimit
+                  ? 'bg-rose-100 text-rose-700'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {licenseStatus.employee_limit !== null
+                ? `${licenseStatus.active_count}/${licenseStatus.employee_limit}`
+                : licenseStatus.active_count}
+            </span>
           </button>
 
           <button
+            type="button"
+            onClick={() => setActiveSection('schedules')}
+            style={
+              activeSection === 'schedules'
+                ? { backgroundColor: 'var(--primary-color, #2563eb)' }
+                : undefined
+            }
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-semibold text-sm transition text-left ${
+              activeSection === 'schedules'
+                ? 'text-white shadow-md'
+                : 'bg-white text-slate-600 hover:bg-slate-50 border border-slate-200'
+            }`}
+          >
+            <Clock className="w-5 h-5" />
+            <span>Horarios</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveSection('whitelabel')}
+            style={
+              activeSection === 'whitelabel'
+                ? { backgroundColor: 'var(--primary-color, #2563eb)' }
+                : undefined
+            }
             className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-semibold text-sm transition text-left ${
               activeSection === 'whitelabel'
-                ? 'bg-blue-600 text-white shadow-md'
+                ? 'text-white shadow-md'
                 : 'bg-white text-slate-600 hover:bg-slate-50 border border-slate-200'
             }`}
           >
@@ -558,10 +970,11 @@ export default function AdminDashboardPage({ onLogout }) {
                     Historial de Asistencia y Cortes Mensuales
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Registros inmutables en PostgreSQL con exportación para auditoría (PDF) y análisis (Excel)
+                    Registros inmutables en PostgreSQL con control de retardos, justificaciones y exportación mensual
                   </p>
                 </div>
                 <button
+                  type="button"
                   onClick={loadAttendanceData}
                   disabled={loadingLogs}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition self-start sm:self-auto"
@@ -571,7 +984,7 @@ export default function AdminDashboardPage({ onLogout }) {
                 </button>
               </div>
 
-              {/* BARRA DE EXPORTACIÓN MENSUAL (SOLO PERIODOS CON REGISTROS REALES) */}
+              {/* BARRA DE EXPORTACIÓN MENSUAL */}
               <div className="mb-5 p-4 bg-gradient-to-br from-slate-50 to-slate-100/70 border border-slate-200/90 rounded-2xl shadow-sm">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                   <div className="flex items-start gap-3">
@@ -598,7 +1011,6 @@ export default function AdminDashboardPage({ onLogout }) {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2.5">
-                    {/* Selector Estilizado de Periodos con Registros */}
                     <SystemSelect
                       value={selectedPeriodKey}
                       onChange={(val) => {
@@ -612,7 +1024,6 @@ export default function AdminDashboardPage({ onLogout }) {
                       className="min-w-[235px] flex-1 sm:flex-none"
                     />
 
-                    {/* Botón Exportar PDF (No Modificable AES-256) */}
                     <button
                       type="button"
                       onClick={handleExportPdf}
@@ -629,7 +1040,6 @@ export default function AdminDashboardPage({ onLogout }) {
                       <Lock className="w-3 h-3 text-slate-400" />
                     </button>
 
-                    {/* Botón Exportar Excel (Editable) */}
                     <button
                       type="button"
                       onClick={handleExportExcel}
@@ -649,6 +1059,8 @@ export default function AdminDashboardPage({ onLogout }) {
 
                 {exportFeedback && (
                   <div
+                    role="status"
+                    aria-live="polite"
                     className={`mt-3 p-2.5 rounded-xl text-xs flex items-center gap-2 animate-fade-in ${
                       exportFeedback.type === 'success'
                         ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
@@ -666,11 +1078,15 @@ export default function AdminDashboardPage({ onLogout }) {
               </div>
 
               {/* Filtros */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+              <search className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
                 <div className="relative">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
                   <input
-                    type="text"
+                    type="search"
+                    aria-label="Buscar colaborador o código"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
                     value={searchEmployee}
                     onChange={(e) => setSearchEmployee(e.target.value)}
                     placeholder="Buscar por colaborador o código..."
@@ -685,18 +1101,23 @@ export default function AdminDashboardPage({ onLogout }) {
                   icon={Filter}
                   align="right"
                 />
-              </div>
+              </search>
 
-              {/* Tabla de Asistencia */}
-              <div className="overflow-x-auto rounded-xl border border-slate-200">
+              {/* Tabla de Asistencia (Sin columna de similitud/porcentaje; con retardos y justificación) */}
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label="Historial de asistencias de colaboradores"
+                className="overflow-x-auto rounded-xl border border-slate-200"
+              >
                 <table className="w-full text-left text-xs sm:text-sm">
-                  <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                  <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200 sticky top-0 z-10">
                     <tr>
-                      <th className="py-3 px-4">Fecha y Hora</th>
-                      <th className="py-3 px-4">Colaborador</th>
-                      <th className="py-3 px-4">Tipo</th>
-                      <th className="py-3 px-4">Dirección / Ubicación Resuelta</th>
-                      <th className="py-3 px-4">Similitud</th>
+                      <th scope="col" className="py-3 px-4">Fecha y Hora</th>
+                      <th scope="col" className="py-3 px-4">Colaborador</th>
+                      <th scope="col" className="py-3 px-4">Tipo</th>
+                      <th scope="col" className="py-3 px-4">Puntualidad / Justificación</th>
+                      <th scope="col" className="py-3 px-4">Dirección / Ubicación Resuelta</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -714,8 +1135,15 @@ export default function AdminDashboardPage({ onLogout }) {
                       </tr>
                     ) : (
                       filteredLogs.map((log) => (
-                        <tr key={log.id} className="hover:bg-slate-50/80 transition">
-                          <td className="py-3 px-4 font-mono text-xs text-slate-600">
+                        <tr
+                          key={log.id}
+                          className={`transition ${
+                            log.is_late
+                              ? 'bg-rose-50/45 hover:bg-rose-50/75'
+                              : 'hover:bg-slate-50/80'
+                          }`}
+                        >
+                          <td className="py-3 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
                             {new Date(log.timestamp).toLocaleString()}
                           </td>
                           <td className="py-3 px-4">
@@ -726,7 +1154,7 @@ export default function AdminDashboardPage({ onLogout }) {
                               {log.employee_code}
                             </div>
                           </td>
-                          <td className="py-3 px-4">
+                          <td className="py-3 px-4 whitespace-nowrap">
                             <span
                               className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold ${
                                 log.status === 'IN'
@@ -737,16 +1165,92 @@ export default function AdminDashboardPage({ onLogout }) {
                               {log.status === 'IN' ? 'Entrada' : 'Salida'}
                             </span>
                           </td>
-                          <td className="py-3 px-4 max-w-xs text-slate-600 text-xs">
-                            <div className="flex items-start gap-1">
-                              <MapPin className="w-3.5 h-3.5 text-blue-500 shrink-0 mt-0.5" />
-                              <span className="truncate" title={log.location_address}>
-                                {log.location_address}
+                          <td className="py-3 px-4 max-w-xs">
+                            {log.status !== 'IN' ? (
+                              <span className="text-xs text-slate-400">—</span>
+                            ) : log.is_late ? (
+                              <div className="space-y-1.5">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  <span>Retardo</span>
+                                </span>
+
+                                {log.justificacion_retraso ? (
+                                  <div className="p-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-700">
+                                    <span className="font-semibold text-slate-900 block text-[11px]">
+                                      Justificación registrada:
+                                    </span>
+                                    <span className="leading-snug block mt-0.5">
+                                      {log.justificacion_retraso}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <div>
+                                    <button
+                                      type="button"
+                                      onClick={() => openJustifyModal(log)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-slate-50 border border-rose-300 text-rose-700 rounded-lg text-[11px] font-semibold shadow-sm transition"
+                                    >
+                                      <MessageSquarePlus className="w-3.5 h-3.5" />
+                                      <span>Justificar retardo</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <CheckCircle2 className="w-3 h-3 shrink-0" />
+                                <span>Puntual</span>
                               </span>
-                            </div>
+                            )}
                           </td>
-                          <td className="py-3 px-4 font-mono text-xs text-slate-500">
-                            {log.similarity_score ? `${(log.similarity_score * 100).toFixed(1)}%` : 'N/A'}
+                          <td className="py-3 px-4 max-w-xs text-slate-600 text-xs">
+                            {(() => {
+                              const hasCoords =
+                                log.latitude !== null &&
+                                log.latitude !== undefined &&
+                                log.longitude !== null &&
+                                log.longitude !== undefined;
+                              const mapsUrl =
+                                log.maps_url ||
+                                (hasCoords
+                                  ? `https://www.google.com/maps?q=${log.latitude},${log.longitude}`
+                                  : null);
+                              if (mapsUrl) {
+                                return (
+                                  <a
+                                    href={mapsUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={`Abrir en Google Maps (${log.location_address})`}
+                                    className="group flex items-start gap-1.5 text-slate-700 hover:text-blue-600 transition"
+                                  >
+                                    <MapPin className="w-3.5 h-3.5 text-blue-500 shrink-0 mt-0.5" />
+                                    <span className="min-w-0">
+                                      <span className="block truncate underline decoration-slate-300 group-hover:decoration-blue-500">
+                                        {log.location_address}
+                                      </span>
+                                      {hasCoords && (
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-mono text-blue-600 mt-0.5">
+                                          <span>
+                                            {Number(log.latitude).toFixed(5)}, {Number(log.longitude).toFixed(5)}
+                                          </span>
+                                          <ExternalLink className="w-2.5 h-2.5" />
+                                        </span>
+                                      )}
+                                    </span>
+                                  </a>
+                                );
+                              }
+                              return (
+                                <div className="flex items-start gap-1">
+                                  <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                                  <span className="truncate" title={log.location_address}>
+                                    {log.location_address}
+                                  </span>
+                                </div>
+                              );
+                            })()}
                           </td>
                         </tr>
                       ))
@@ -757,30 +1261,120 @@ export default function AdminDashboardPage({ onLogout }) {
             </div>
           )}
 
-          {/* SECCIÓN 2: EMPLEADOS Y BAJAS */}
+          {/* SECCIÓN 2: EMPLEADOS, LICENCIAS Y BAJAS */}
           {activeSection === 'employees' && (
             <div>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-100">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5 pb-4 border-b border-slate-100">
                 <div>
-                  <h2 className="text-xl font-bold text-slate-900">
-                    Gestión de Colaboradores y Bajas
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Enrolamiento biométrico con compresión y gestión de motivos de baja
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <h2 className="text-xl font-bold text-slate-900">
+                      Gestión de Colaboradores y Licencias
+                    </h2>
+                    {/* Badge de Licencias Activas */}
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold font-mono border ${
+                        licenseBlocked
+                          ? 'bg-rose-100 text-rose-800 border-rose-200'
+                          : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                      }`}
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      <span>
+                        {licenseStatus.employee_limit !== null &&
+                        licenseStatus.employee_limit !== undefined
+                          ? `${licenseStatus.active_count} / ${licenseStatus.employee_limit} activas`
+                          : `${licenseStatus.active_count} activas`}
+                      </span>
+                    </span>
+                    {licenseStatus.plan_name && (
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                        {licenseStatus.plan_name}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Solo los colaboradores activos ocupan licencia. Los dados de baja conservan su historial de asistencia sin costo.
                   </p>
                 </div>
+
                 <button
+                  type="button"
+                  disabled={licenseBlocked}
                   onClick={() => {
                     setCreateError(null);
                     setCapturedPhotoBase64(null);
+                    setNewHorarioId('');
                     setShowCreateModal(true);
                   }}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md transition self-start sm:self-auto"
+                  style={
+                    !licenseBlocked
+                      ? { backgroundColor: 'var(--primary-color, #2563eb)' }
+                      : undefined
+                  }
+                  className={`inline-flex items-center gap-2 px-4 py-2 font-semibold rounded-xl text-xs sm:text-sm transition self-start lg:self-auto ${
+                    licenseBlocked
+                      ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300'
+                      : 'hover:opacity-95 text-white shadow-md'
+                  }`}
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Enrolar Nuevo Colaborador</span>
+                  <span>
+                    {isAtLicenseLimit
+                      ? 'Límite de Licencias Alcanzado'
+                      : 'Enrolar Nuevo Colaborador'}
+                  </span>
                 </button>
               </div>
+
+              {/* Aviso de bloqueo visual al llegar al límite o suspensión */}
+              {licenseBlocked && (
+                <div
+                  role="status"
+                  className="mb-4 p-3.5 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl text-xs flex items-start gap-2.5"
+                >
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">
+                      {isSubscriptionSuspended
+                        ? 'Suscripción suspendida'
+                        : `Has alcanzado las ${licenseStatus.employee_limit} licencias activas de tu ${licenseStatus.plan_name || 'plan'}`}
+                    </p>
+                    <p className="text-amber-800/90 mt-0.5">
+                      {isSubscriptionSuspended
+                        ? 'Contacta al administrador de la plataforma para reactivar tu suscripción.'
+                        : 'Para enrolar o reactivar a otro colaborador, solicita una ampliación de plan o da de baja una licencia activa.'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {empActionFeedback && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={`mb-4 p-3 rounded-xl text-xs flex items-center justify-between gap-2 ${
+                    empActionFeedback.type === 'success'
+                      ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border border-rose-200 text-rose-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    {empActionFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    )}
+                    <span>{empActionFeedback.text}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEmpActionFeedback(null)}
+                    className="underline font-semibold"
+                  >
+                    Cerrar
+                  </button>
+                </div>
+              )}
 
               {/* Grid de Empleados */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -793,82 +1387,310 @@ export default function AdminDashboardPage({ onLogout }) {
                     No hay colaboradores dados de alta.
                   </p>
                 ) : (
-                  employees.map((emp) => (
-                    <div
-                      key={emp.id}
-                      className={`border rounded-2xl p-4 flex flex-col justify-between transition ${
-                        emp.is_active
-                          ? 'bg-white border-slate-200 shadow-sm'
-                          : 'bg-slate-50 border-slate-200 opacity-75'
-                      }`}
-                    >
-                      <div className="flex items-start gap-3">
-                        <img
-                          src={`/storage/${emp.face_image_path}`}
-                          alt={emp.full_name}
-                          className="w-16 h-16 rounded-xl object-cover border border-slate-200 bg-slate-100"
-                          onError={(e) => {
-                            e.currentTarget.onerror = null;
-                            e.currentTarget.src =
-                              "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' fill='none'><rect width='120' height='120' fill='%23f1f5f9'/><circle cx='60' cy='48' r='16' stroke='%23475569' stroke-width='5'/><path d='M32 92C32 78 44 68 60 68C76 68 88 78 88 92' stroke='%23475569' stroke-width='5' stroke-linecap='round'/></svg>";
-                          }}
-                        />
-                        <div className="flex-1 min-w-0">
-                          <h3 className="text-sm font-bold text-slate-900 truncate">
-                            {emp.full_name}
-                          </h3>
-                          <p className="text-xs font-mono text-slate-400">
-                            Código: {emp.employee_code}
-                          </p>
-                          <p className="text-[11px] text-slate-400 mt-0.5">
-                            Alta: {new Date(emp.created_at).toLocaleDateString()}
-                          </p>
-                          <span
-                            className={`inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold ${
-                              emp.is_active
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
-                          >
-                            {emp.is_active ? 'Activo' : 'Dado de Baja'}
-                          </span>
-                        </div>
-                      </div>
+                  employees.map((emp) => {
+                    const schedText = emp.horario_name
+                      ? `${emp.horario_name} (${formatTimeHHMM(emp.horario_entry_time)})`
+                      : defaultSchedule
+                      ? `${defaultSchedule.name} (${formatTimeHHMM(defaultSchedule.entry_time)}) • Por defecto`
+                      : 'Sin horario asignado';
 
-                      {!emp.is_active && emp.dismissal_reason && (
-                        <div className="mt-3 p-2 bg-rose-50 border border-rose-100 rounded-lg text-[11px] text-rose-700">
-                          <span className="font-semibold block">Motivo de Baja:</span>
-                          <span className="line-clamp-2">{emp.dismissal_reason}</span>
-                          {emp.dismissed_at && (
-                            <span className="text-[10px] text-rose-500 block mt-1 font-mono">
-                              Fecha: {new Date(emp.dismissed_at).toLocaleDateString()}
-                            </span>
+                    return (
+                      <div
+                        key={emp.id}
+                        className={`border rounded-2xl p-4 flex flex-col justify-between transition ${
+                          emp.is_active
+                            ? 'bg-white border-slate-200 shadow-sm'
+                            : 'bg-slate-50 border-slate-200 opacity-85'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-start gap-3">
+                            <img
+                              src={`/storage/${emp.face_image_path}`}
+                              alt={emp.full_name}
+                              className="w-16 h-16 rounded-xl object-cover border border-slate-200 bg-slate-100"
+                              onError={(e) => {
+                                e.currentTarget.onerror = null;
+                                e.currentTarget.src =
+                                  "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' fill='none'><rect width='120' height='120' fill='%23f1f5f9'/><circle cx='60' cy='48' r='16' stroke='%23475569' stroke-width='5'/><path d='M32 92C32 78 44 68 60 68C76 68 88 78 88 92' stroke='%23475569' stroke-width='5' stroke-linecap='round'/></svg>";
+                              }}
+                            />
+                            <div className="flex-1 min-w-0">
+                              <h3 className="text-sm font-bold text-slate-900 truncate">
+                                {emp.full_name}
+                              </h3>
+                              <p className="text-xs font-mono text-slate-400">
+                                Código: {emp.employee_code}
+                              </p>
+                              <p className="text-[11px] text-slate-500 mt-1 flex items-center gap-1 truncate">
+                                <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                                <span className="truncate" title={schedText}>
+                                  {schedText}
+                                </span>
+                              </p>
+                              <span
+                                className={`inline-block mt-1.5 px-2 py-0.5 rounded text-[10px] font-bold ${
+                                  emp.is_active
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {emp.is_active ? 'Licencia Activa' : 'Dado de Baja (Sin licencia)'}
+                              </span>
+                            </div>
+                          </div>
+
+                          {!emp.is_active && emp.dismissal_reason && (
+                            <div className="mt-3 p-2 bg-rose-50 border border-rose-100 rounded-lg text-[11px] text-rose-700">
+                              <span className="font-semibold block">Motivo de Baja:</span>
+                              <span className="line-clamp-2">{emp.dismissal_reason}</span>
+                              {emp.dismissed_at && (
+                                <span className="text-[10px] text-rose-500 block mt-1 font-mono">
+                                  Fecha: {new Date(emp.dismissed_at).toLocaleDateString()}
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
 
-                      {emp.is_active && (
-                        <div className="mt-4 pt-3 border-t border-slate-100">
+                        <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-2">
                           <button
-                            onClick={() => {
-                              setSelectedEmpForDismiss(emp);
-                              setShowDismissModal(true);
-                            }}
-                            className="w-full py-1.5 px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5"
+                            type="button"
+                            onClick={() => openEditEmployeeModal(emp)}
+                            className="flex-1 py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5"
                           >
-                            <UserX className="w-3.5 h-3.5" />
-                            <span>Dar de Baja</span>
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Editar / Horario</span>
                           </button>
+
+                          {emp.is_active ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedEmpForDismiss(emp);
+                                setDismissError(null);
+                                setShowDismissModal(true);
+                              }}
+                              className="flex-1 py-1.5 px-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5"
+                            >
+                              <UserX className="w-3.5 h-3.5" />
+                              <span>Dar de Baja</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={licenseBlocked}
+                              onClick={() => handleReactivateEmployee(emp)}
+                              title={
+                                licenseBlocked
+                                  ? 'Sin licencias activas disponibles en tu plan'
+                                  : 'Reactivar colaborador'
+                              }
+                              className={`flex-1 py-1.5 px-2.5 text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5 ${
+                                licenseBlocked
+                                  ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
+                              }`}
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              <span>Reactivar</span>
+                            </button>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  ))
+                      </div>
+                    );
+                  })
                 )}
               </div>
             </div>
           )}
 
-          {/* SECCIÓN 3: CONFIGURACIÓN WHITELABEL */}
+          {/* SECCIÓN 3: HORARIOS Y TOLERANCIAS */}
+          {activeSection === 'schedules' && (
+            <div>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-100">
+                <div>
+                  <h2 className="text-xl font-bold text-slate-900">
+                    Horarios de Entrada y Tolerancia
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Define la hora de entrada y minutos de tolerancia para detectar automáticamente retardos en marcajes de Entrada (IN).
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={openCreateScheduleModal}
+                  style={{ backgroundColor: 'var(--primary-color, #2563eb)' }}
+                  className="inline-flex items-center gap-2 px-4 py-2 hover:opacity-95 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md transition self-start sm:self-auto"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Nuevo Horario</span>
+                </button>
+              </div>
+
+              {/* Edición Rápida del Horario por Defecto */}
+              <form
+                onSubmit={handleSaveQuickDefaultSchedule}
+                className="mb-6 p-4 bg-slate-50 border border-slate-200 rounded-2xl"
+              >
+                <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+                  <div className="flex-1">
+                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <Clock className="w-4 h-4 text-blue-600" />
+                      <span>Horario de Entrada por Defecto</span>
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Ajusta directamente la hora de entrada (formato 24h) y los minutos de tolerancia para tu empresa.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-end gap-3">
+                    <div>
+                      <label
+                        htmlFor="quick-entry-time"
+                        className="block text-[11px] font-semibold text-slate-700 mb-1"
+                      >
+                        Hora de Entrada
+                      </label>
+                      <input
+                        id="quick-entry-time"
+                        type="time"
+                        required
+                        value={quickEntryTime}
+                        onChange={(e) => setQuickEntryTime(e.target.value)}
+                        className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="quick-tolerance-min"
+                        className="block text-[11px] font-semibold text-slate-700 mb-1"
+                      >
+                        Tolerancia (min)
+                      </label>
+                      <input
+                        id="quick-tolerance-min"
+                        type="number"
+                        required
+                        min={0}
+                        max={240}
+                        value={quickTolerance}
+                        onChange={(e) => setQuickTolerance(e.target.value)}
+                        className="w-28 px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={savingQuickSchedule}
+                      style={{ backgroundColor: 'var(--primary-color, #2563eb)' }}
+                      className="px-4 py-2 hover:opacity-95 text-white font-bold rounded-xl text-xs sm:text-sm shadow transition disabled:opacity-50"
+                    >
+                      {savingQuickSchedule ? 'Guardando...' : 'Guardar Horario'}
+                    </button>
+                  </div>
+                </div>
+
+                {quickScheduleFeedback && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className={`mt-3 p-2.5 rounded-xl text-xs flex items-center gap-2 ${
+                      quickScheduleFeedback.type === 'success'
+                        ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                        : 'bg-rose-50 border border-rose-200 text-rose-700'
+                    }`}
+                  >
+                    {quickScheduleFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    )}
+                    <span>{quickScheduleFeedback.text}</span>
+                  </div>
+                )}
+              </form>
+
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label="Tabla de horarios configurados"
+                className="overflow-x-auto rounded-xl border border-slate-200"
+              >
+                <table className="w-full text-left text-xs sm:text-sm">
+                  <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                    <tr>
+                      <th scope="col" className="py-3 px-4">Nombre del Horario</th>
+                      <th scope="col" className="py-3 px-4">Hora de Entrada</th>
+                      <th scope="col" className="py-3 px-4">Tolerancia</th>
+                      <th scope="col" className="py-3 px-4">Asignación Base</th>
+                      <th scope="col" className="py-3 px-4 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {loadingSchedules ? (
+                      <tr>
+                        <td colSpan="5" className="py-8 text-center text-slate-400">
+                          Cargando horarios...
+                        </td>
+                      </tr>
+                    ) : schedules.length === 0 ? (
+                      <tr>
+                        <td colSpan="5" className="py-8 text-center text-slate-400">
+                          No hay horarios configurados. Crea uno para evaluar puntualidad.
+                        </td>
+                      </tr>
+                    ) : (
+                      schedules.map((sched) => (
+                        <tr key={sched.id} className="hover:bg-slate-50/80 transition">
+                          <td className="py-3 px-4 font-bold text-slate-900">{sched.name}</td>
+                          <td className="py-3 px-4 font-mono text-slate-700">
+                            {formatTimeHHMM(sched.entry_time)} hrs
+                          </td>
+                          <td className="py-3 px-4 text-slate-600">
+                            {sched.tolerance_minutes} min
+                          </td>
+                          <td className="py-3 px-4">
+                            {sched.is_default ? (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800">
+                                Por defecto
+                              </span>
+                            ) : (
+                              <span className="text-xs text-slate-400">Opcional</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openEditScheduleModal(sched)}
+                                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>Editar</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSchedule(sched)}
+                                className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Eliminar</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* SECCIÓN 4: CONFIGURACIÓN WHITELABEL */}
           {activeSection === 'whitelabel' && (
             <div className="max-w-2xl">
               <div className="mb-6 pb-4 border-b border-slate-100">
@@ -876,12 +1698,16 @@ export default function AdminDashboardPage({ onLogout }) {
                   Personalización Corporativa (Whitelabel)
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Puedes definir el nombre base por cliente en <code>COMPANY_NAME</code> dentro del archivo <code>.env</code> o ajustarlo en vivo desde aquí.
+                  Personaliza el nombre, logotipo y color primario (<code>--primary-color</code>) de tu subdominio.
                 </p>
               </div>
 
               {configSuccess && (
-                <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs flex items-center gap-2">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="mb-4 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs flex items-center gap-2"
+                >
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span>{configSuccess}</span>
                 </div>
@@ -894,12 +1720,14 @@ export default function AdminDashboardPage({ onLogout }) {
                 </div>
               )}
 
-              <form onSubmit={handleSaveWhitelabel} className="space-y-4">
+              <form onSubmit={handleSaveWhitelabel} method="post" className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nombre de la Empresa o Institución
+                  <label htmlFor="wl-company-name" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nombre de la Empresa o Institución *
                   </label>
                   <input
+                    id="wl-company-name"
+                    name="company_name"
                     type="text"
                     required
                     value={companyNameInput}
@@ -909,20 +1737,41 @@ export default function AdminDashboardPage({ onLogout }) {
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    URL Directa de Logo Corporativo (PNG/SVG/JPG)
-                  </label>
-                  <input
-                    type="url"
-                    value={logoUrlInput}
-                    onChange={(e) => setLogoUrlInput(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="https://tu-servidor-local/logo.png"
-                  />
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Este logo se desplegará en el kiosko y en el encabezado de los PDFs mensuales.
-                  </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="wl-logo-url" className="block text-xs font-semibold text-slate-700 mb-1">
+                      URL Directa de Logo Corporativo (PNG/SVG/JPG)
+                    </label>
+                    <input
+                      id="wl-logo-url"
+                      name="logo_url"
+                      type="url"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      value={logoUrlInput}
+                      onChange={(e) => setLogoUrlInput(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      placeholder="https://tu-servidor/logo.png"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="wl-primary-color" className="block text-xs font-semibold text-slate-700 mb-1">
+                      Color Primario
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="wl-primary-color"
+                        name="primary_color"
+                        type="color"
+                        value={primaryColorInput}
+                        onChange={(e) => setPrimaryColorInput(e.target.value)}
+                        className="h-9 w-12 rounded-lg border border-slate-200 cursor-pointer p-0.5"
+                      />
+                      <span className="text-xs font-mono text-slate-600">{primaryColorInput}</span>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl">
@@ -944,7 +1793,8 @@ export default function AdminDashboardPage({ onLogout }) {
                 <button
                   type="submit"
                   disabled={savingConfig}
-                  className="py-2.5 px-6 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition shadow text-xs sm:text-sm disabled:opacity-50"
+                  style={{ backgroundColor: primaryColorInput || 'var(--primary-color, #2563eb)' }}
+                  className="py-2.5 px-6 hover:opacity-95 text-white font-bold rounded-xl transition shadow text-xs sm:text-sm disabled:opacity-50"
                 >
                   {savingConfig ? 'Guardando...' : 'Guardar Cambios Whitelabel'}
                 </button>
@@ -954,236 +1804,569 @@ export default function AdminDashboardPage({ onLogout }) {
         </main>
       </div>
 
+      {/* MODAL: JUSTIFICAR RETARDO */}
+      <NativeDialog
+        open={justifyModalOpen}
+        onClose={() => setJustifyModalOpen(false)}
+        titleId="justify-modal-title"
+        maxWidth="max-w-md"
+      >
+        <h1 id="justify-modal-title" className="text-lg font-bold text-slate-900 mb-1">
+          Justificar Retardo de Entrada
+        </h1>
+        <p className="text-xs text-slate-500 mb-4">
+          Colaborador:{' '}
+          <strong className="text-slate-800">{selectedAttForJustify?.employee_name}</strong> •{' '}
+          {selectedAttForJustify && new Date(selectedAttForJustify.timestamp).toLocaleString()}.
+          <span className="block mt-1 text-amber-700 font-medium">
+            Nota de auditoría: una vez guardada, la justificación queda sellada de forma inmutable.
+          </span>
+        </p>
+
+        {justifyError && (
+          <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs">
+            {justifyError}
+          </div>
+        )}
+
+        <form onSubmit={handleJustifySubmit} method="post" className="space-y-4">
+          <div>
+            <label htmlFor="justificacion-textarea" className="block text-xs font-semibold text-slate-700 mb-1">
+              Motivo o Justificación del Retraso *
+            </label>
+            <textarea
+              id="justificacion-textarea"
+              name="justificacion_retraso"
+              required
+              minLength={3}
+              rows={3}
+              value={justificacionInput}
+              onChange={(e) => {
+                setJustificacionInput(e.target.value);
+                if (justifyError) setJustifyError(null);
+              }}
+              placeholder="Ej. Tráfico por cierre vial autorizado por supervisión, cita médica..."
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setJustifyModalOpen(false)}
+              className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={justifyingLoading}
+              style={{ backgroundColor: 'var(--primary-color, #2563eb)' }}
+              className="px-4 py-2 hover:opacity-95 text-white text-xs font-bold rounded-xl transition shadow disabled:opacity-50"
+            >
+              {justifyingLoading ? 'Guardando...' : 'Guardar Justificación'}
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
+
+      {/* MODAL: CREAR / EDITAR HORARIO */}
+      <NativeDialog
+        open={scheduleModalOpen}
+        onClose={() => setScheduleModalOpen(false)}
+        titleId="schedule-modal-title"
+        maxWidth="max-w-md"
+      >
+        <h1 id="schedule-modal-title" className="text-lg font-bold text-slate-900 mb-1">
+          {editingSchedule ? 'Editar Horario' : 'Nuevo Horario de Entrada'}
+        </h1>
+        <p className="text-xs text-slate-500 mb-4">
+          Configura la hora límite y los minutos de tolerancia antes de marcar retardo.
+        </p>
+
+        {scheduleError && (
+          <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs">
+            {scheduleError}
+          </div>
+        )}
+
+        <form onSubmit={handleSaveSchedule} method="post" className="space-y-4">
+          <div>
+            <label htmlFor="sched-name" className="block text-xs font-semibold text-slate-700 mb-1">
+              Nombre del Horario *
+            </label>
+            <input
+              id="sched-name"
+              name="name"
+              type="text"
+              required
+              value={scheduleForm.name}
+              onChange={(e) => setScheduleForm({ ...scheduleForm, name: e.target.value })}
+              placeholder="Ej. Turno Matutino"
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="sched-time" className="block text-xs font-semibold text-slate-700 mb-1">
+                Hora de Entrada *
+              </label>
+              <input
+                id="sched-time"
+                name="entry_time"
+                type="time"
+                required
+                value={scheduleForm.entry_time}
+                onChange={(e) => setScheduleForm({ ...scheduleForm, entry_time: e.target.value })}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="sched-tol" className="block text-xs font-semibold text-slate-700 mb-1">
+                Tolerancia (minutos) *
+              </label>
+              <input
+                id="sched-tol"
+                name="tolerance_minutes"
+                type="number"
+                min="0"
+                max="240"
+                required
+                value={scheduleForm.tolerance_minutes}
+                onChange={(e) =>
+                  setScheduleForm({ ...scheduleForm, tolerance_minutes: e.target.value })
+                }
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 pt-1">
+            <input
+              id="sched-default"
+              name="is_default"
+              type="checkbox"
+              checked={scheduleForm.is_default}
+              onChange={(e) => setScheduleForm({ ...scheduleForm, is_default: e.target.checked })}
+              className="w-4 h-4 accent-blue-600 rounded"
+            />
+            <label htmlFor="sched-default" className="text-xs font-semibold text-slate-700">
+              Usar como horario por defecto para empleados sin horario específico
+            </label>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setScheduleModalOpen(false)}
+              className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={savingSchedule}
+              style={{ backgroundColor: 'var(--primary-color, #2563eb)' }}
+              className="px-5 py-2 hover:opacity-95 text-white text-xs font-bold rounded-xl transition shadow disabled:opacity-50"
+            >
+              {savingSchedule ? 'Guardando...' : 'Guardar Horario'}
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
+
+      {/* MODAL: EDITAR EMPLEADO Y HORARIO */}
+      <NativeDialog
+        open={editEmpModalOpen}
+        onClose={() => setEditEmpModalOpen(false)}
+        titleId="edit-emp-modal-title"
+        maxWidth="max-w-md"
+      >
+        <h1 id="edit-emp-modal-title" className="text-lg font-bold text-slate-900 mb-1">
+          Editar Colaborador y Horario
+        </h1>
+        <p className="text-xs text-slate-500 mb-4">
+          Actualiza los datos generales o el horario de entrada asignado al colaborador.
+        </p>
+
+        {editEmpError && (
+          <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs">
+            {editEmpError}
+          </div>
+        )}
+
+        <form onSubmit={handleSaveEmployeeEdit} method="post" className="space-y-3.5">
+          <div>
+            <label htmlFor="edit-emp-code" className="block text-xs font-semibold text-slate-700 mb-1">
+              Código de Empleado / Nómina *
+            </label>
+            <input
+              id="edit-emp-code"
+              name="employee_code"
+              type="text"
+              required
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={editEmpForm.employee_code}
+              onChange={(e) =>
+                setEditEmpForm({ ...editEmpForm, employee_code: e.target.value })
+              }
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="edit-emp-first" className="block text-xs font-semibold text-slate-700 mb-1">
+                Nombres *
+              </label>
+              <input
+                id="edit-emp-first"
+                name="first_name"
+                type="text"
+                required
+                value={editEmpForm.first_name}
+                onChange={(e) =>
+                  setEditEmpForm({ ...editEmpForm, first_name: e.target.value })
+                }
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="edit-emp-last" className="block text-xs font-semibold text-slate-700 mb-1">
+                Apellidos *
+              </label>
+              <input
+                id="edit-emp-last"
+                name="last_name"
+                type="text"
+                required
+                value={editEmpForm.last_name}
+                onChange={(e) =>
+                  setEditEmpForm({ ...editEmpForm, last_name: e.target.value })
+                }
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="edit-emp-sched" className="block text-xs font-semibold text-slate-700 mb-1">
+              Horario de Entrada
+            </label>
+            <select
+              id="edit-emp-sched"
+              name="horario_id"
+              value={editEmpForm.horario_id}
+              onChange={(e) => setEditEmpForm({ ...editEmpForm, horario_id: e.target.value })}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="">
+                Usar horario por defecto de la empresa
+                {defaultSchedule
+                  ? ` (${defaultSchedule.name} - ${formatTimeHHMM(defaultSchedule.entry_time)})`
+                  : ''}
+              </option>
+              {schedules.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({formatTimeHHMM(s.entry_time)} hrs • +{s.tolerance_minutes}m tol.)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setEditEmpModalOpen(false)}
+              className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={savingEmpEdit}
+              style={{ backgroundColor: 'var(--primary-color, #2563eb)' }}
+              className="px-5 py-2 hover:opacity-95 text-white text-xs font-bold rounded-xl transition shadow disabled:opacity-50"
+            >
+              {savingEmpEdit ? 'Guardando...' : 'Guardar Cambios'}
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
+
       {/* MODAL: ALTA DE NUEVO EMPLEADO */}
-      {showCreateModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-fade-in max-h-[90vh] overflow-y-auto">
-            <h3 className="text-lg font-bold text-slate-900 mb-1">
-              Enrolar Nuevo Colaborador
-            </h3>
-            <p className="text-xs text-slate-500 mb-4">
-              Capture la fotografía frontal de referencia para extraer el embedding facial.
-            </p>
+      <NativeDialog
+        open={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        titleId="create-emp-modal-title"
+      >
+        <h1 id="create-emp-modal-title" className="text-lg font-bold text-slate-900 mb-1">
+          Enrolar Nuevo Colaborador
+        </h1>
+        <p className="text-xs text-slate-500 mb-4">
+          Capture la fotografía frontal de referencia y asigne su horario de entrada.
+        </p>
 
-            {createError && (
-              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs">
-                {createError}
-              </div>
-            )}
+        {createError && (
+          <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs">
+            {createError}
+          </div>
+        )}
 
-            <form onSubmit={handleCreateEmployee} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Código de Empleado / Nómina *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newCode}
-                  onChange={(e) => setNewCode(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500"
-                  placeholder="ej. EMP-1001"
-                />
-              </div>
+        <form onSubmit={handleCreateEmployee} method="post" className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="new-emp-code" className="block text-xs font-semibold text-slate-700 mb-1">
+                Código de Empleado / Nómina *
+              </label>
+              <input
+                id="new-emp-code"
+                name="employee_code"
+                type="text"
+                required
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={newCode}
+                onChange={(e) => setNewCode(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500"
+                placeholder="ej. EMP-1001"
+              />
+            </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nombres *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newFirstName}
-                    onChange={(e) => setNewFirstName(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500"
+            <div>
+              <label htmlFor="new-emp-sched" className="block text-xs font-semibold text-slate-700 mb-1">
+                Horario Asignado
+              </label>
+              <select
+                id="new-emp-sched"
+                name="horario_id"
+                value={newHorarioId}
+                onChange={(e) => setNewHorarioId(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">
+                  Por defecto
+                  {defaultSchedule ? ` (${formatTimeHHMM(defaultSchedule.entry_time)})` : ''}
+                </option>
+                {schedules.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({formatTimeHHMM(s.entry_time)} • +{s.tolerance_minutes}m)
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="new-emp-first" className="block text-xs font-semibold text-slate-700 mb-1">
+                Nombres *
+              </label>
+              <input
+                id="new-emp-first"
+                name="first_name"
+                type="text"
+                required
+                value={newFirstName}
+                onChange={(e) => setNewFirstName(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="new-emp-last" className="block text-xs font-semibold text-slate-700 mb-1">
+                Apellidos *
+              </label>
+              <input
+                id="new-emp-last"
+                name="last_name"
+                type="text"
+                required
+                value={newLastName}
+                onChange={(e) => setNewLastName(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <span className="block text-xs font-semibold text-slate-700 mb-2">
+              Fotografía de Referencia Biometría *
+            </span>
+
+            {capturedPhotoBase64 ? (
+              <div className="p-4 bg-emerald-50/50 border border-emerald-200 rounded-2xl text-center space-y-3">
+                <div className="relative inline-block">
+                  <img
+                    src={capturedPhotoBase64}
+                    alt="Foto capturada"
+                    className="w-36 h-36 object-cover rounded-2xl mx-auto border-2 border-emerald-500 shadow-md"
                   />
+                  <span className="absolute -bottom-2 -right-2 bg-emerald-600 text-white rounded-full p-1 shadow">
+                    <CheckCircle2 className="w-5 h-5" />
+                  </span>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Apellidos *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newLastName}
-                    onChange={(e) => setNewLastName(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500"
-                  />
+                  <p className="text-xs font-bold text-emerald-800">
+                    Fotografía facial lista para registrar
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Se extraerá el vector biométrico para el cotejo facial en kiosko
+                  </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setCapturedPhotoBase64(null)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-medium transition shadow-sm"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Cambiar / Tomar otra foto</span>
+                </button>
               </div>
-
+            ) : (
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-2">
-                  Fotografía de Referencia Biometría *
-                </label>
+                <div className="flex rounded-xl bg-slate-100 p-1 mb-3">
+                  <button
+                    type="button"
+                    onClick={() => setEnrollMode('camera')}
+                    className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
+                      enrollMode === 'camera'
+                        ? 'bg-white text-blue-600 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Cámara en Vivo</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEnrollMode('upload')}
+                    className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
+                      enrollMode === 'upload'
+                        ? 'bg-white text-blue-600 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Subir Archivo JPG/PNG</span>
+                  </button>
+                </div>
 
-                {capturedPhotoBase64 ? (
-                  <div className="p-4 bg-emerald-50/50 border border-emerald-200 rounded-2xl text-center space-y-3">
-                    <div className="relative inline-block">
-                      <img
-                        src={capturedPhotoBase64}
-                        alt="Foto capturada"
-                        className="w-36 h-36 object-cover rounded-2xl mx-auto border-2 border-emerald-500 shadow-md"
-                      />
-                      <span className="absolute -bottom-2 -right-2 bg-emerald-600 text-white rounded-full p-1 shadow">
-                        <CheckCircle2 className="w-5 h-5" />
-                      </span>
-                    </div>
-                    <div>
-                      <p className="text-xs font-bold text-emerald-800">
-                        Fotografía facial lista para registrar
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        Se extraerá el vector biométrico para el cotejo facial en kiosko
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setCapturedPhotoBase64(null)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-medium transition shadow-sm"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>Cambiar / Tomar otra foto</span>
-                    </button>
+                {enrollMode === 'camera' ? (
+                  <div className="w-full">
+                    <CameraCapture
+                      onCapture={(base64) => setCapturedPhotoBase64(base64)}
+                      captureButtonText="Capturar Fotografía de Rostro"
+                      captureButtonClassName="mt-3 w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition shadow flex items-center justify-center gap-2 text-xs sm:text-sm"
+                      isLoading={false}
+                    />
                   </div>
                 ) : (
-                  <div>
-                    <div className="flex rounded-xl bg-slate-100 p-1 mb-3">
-                      <button
-                        type="button"
-                        onClick={() => setEnrollMode('camera')}
-                        className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
-                          enrollMode === 'camera'
-                            ? 'bg-white text-blue-600 shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <Camera className="w-3.5 h-3.5" />
-                        <span>Cámara en Vivo</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEnrollMode('upload')}
-                        className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
-                          enrollMode === 'upload'
-                            ? 'bg-white text-blue-600 shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>Subir Archivo JPG/PNG</span>
-                      </button>
-                    </div>
-
-                    {enrollMode === 'camera' ? (
-                      <div className="w-full">
-                        <CameraCapture
-                          onCapture={(base64) => setCapturedPhotoBase64(base64)}
-                          captureButtonText="Capturar Fotografía de Rostro"
-                          captureButtonClassName="mt-3 w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition shadow flex items-center justify-center gap-2 text-xs sm:text-sm"
-                          isLoading={false}
-                        />
-                      </div>
-                    ) : (
-                      <div className="border-2 border-dashed border-slate-300 rounded-2xl p-6 text-center bg-slate-50 hover:bg-slate-100 transition">
-                        <Upload className="w-10 h-10 text-slate-400 mx-auto mb-2" />
-                        <label className="cursor-pointer text-xs font-semibold text-blue-600 hover:text-blue-700 block">
-                          <span>Seleccionar imagen desde tu computadora</span>
-                          <input
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp"
-                            onChange={handlePhotoFileUpload}
-                            className="hidden"
-                          />
-                        </label>
-                        <p className="text-[11px] text-slate-400 mt-1">
-                          Formatos aceptados: JPG o PNG. Rostro iluminado y frontal.
-                        </p>
-                      </div>
-                    )}
+                  <div className="border-2 border-dashed border-slate-300 rounded-2xl p-6 text-center bg-slate-50 hover:bg-slate-100 transition">
+                    <Upload className="w-10 h-10 text-slate-400 mx-auto mb-2" />
+                    <label className="cursor-pointer text-xs font-semibold text-blue-600 hover:text-blue-700 block">
+                      <span>Seleccionar imagen desde tu computadora</span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={handlePhotoFileUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Formatos aceptados: JPG o PNG. Rostro iluminado y frontal.
+                    </p>
                   </div>
                 )}
               </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={createLoading}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl transition shadow disabled:opacity-50"
-                >
-                  {createLoading ? 'Procesando Biometría...' : 'Guardar y Enrolar'}
-                </button>
-              </div>
-            </form>
+            )}
           </div>
-        </div>
-      )}
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setShowCreateModal(false)}
+              className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={createLoading}
+              style={{ backgroundColor: 'var(--primary-color, #2563eb)' }}
+              className="px-5 py-2 hover:opacity-95 text-white text-xs font-bold rounded-xl transition shadow disabled:opacity-50"
+            >
+              {createLoading ? 'Procesando Biometría...' : 'Guardar y Enrolar'}
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
 
       {/* MODAL: DAR DE BAJA EMPLEADO */}
-      {showDismissModal && selectedEmpForDismiss && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-fade-in">
-            <h3 className="text-lg font-bold text-slate-900 mb-1">
-              Baja de Colaborador
-            </h3>
-            <p className="text-xs text-slate-500 mb-4">
-              Está a punto de dar de baja a{' '}
-              <strong className="text-slate-800">{selectedEmpForDismiss.full_name}</strong>{' '}
-              ({selectedEmpForDismiss.employee_code}). No podrá marcar asistencia a partir de este momento.
-            </p>
+      <NativeDialog
+        open={showDismissModal && Boolean(selectedEmpForDismiss)}
+        onClose={() => setShowDismissModal(false)}
+        titleId="dismiss-emp-modal-title"
+        maxWidth="max-w-md"
+      >
+        <h1 id="dismiss-emp-modal-title" className="text-lg font-bold text-slate-900 mb-1">
+          Baja de Colaborador
+        </h1>
+        <p className="text-xs text-slate-500 mb-4">
+          Está a punto de dar de baja a{' '}
+          <strong className="text-slate-800">{selectedEmpForDismiss?.full_name}</strong>{' '}
+          ({selectedEmpForDismiss?.employee_code}). Su historial se conservará intacto y liberará 1 licencia activa.
+        </p>
 
-            {dismissError && (
-              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs">
-                {dismissError}
-              </div>
-            )}
-
-            <form onSubmit={handleDismissEmployee} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Motivo de la Baja Laboral *
-                </label>
-                <textarea
-                  required
-                  minLength={2}
-                  rows={3}
-                  value={dismissReason}
-                  onChange={(e) => {
-                    setDismissReason(e.target.value);
-                    if (dismissError) setDismissError(null);
-                  }}
-                  placeholder="Especifique el motivo de despido, renuncia o término de contrato..."
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowDismissModal(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-xl transition shadow"
-                >
-                  Confirmar Baja
-                </button>
-              </div>
-            </form>
+        {dismissError && (
+          <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs">
+            {dismissError}
           </div>
-        </div>
-      )}
+        )}
+
+        <form onSubmit={handleDismissEmployee} method="post" className="space-y-4">
+          <div>
+            <label htmlFor="dismiss-reason-input" className="block text-xs font-semibold text-slate-700 mb-1">
+              Motivo de la Baja Laboral *
+            </label>
+            <textarea
+              id="dismiss-reason-input"
+              name="dismissal_reason"
+              required
+              minLength={2}
+              rows={3}
+              value={dismissReason}
+              onChange={(e) => {
+                setDismissReason(e.target.value);
+                if (dismissError) setDismissError(null);
+              }}
+              placeholder="Especifique el motivo de despido, renuncia o término de contrato..."
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setShowDismissModal(false)}
+              className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-xl transition shadow"
+            >
+              Confirmar Baja
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
     </div>
   );
 }

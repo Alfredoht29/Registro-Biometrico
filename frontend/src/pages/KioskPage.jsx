@@ -12,6 +12,48 @@ import {
 import CameraCapture from '../components/CameraCapture';
 import DefaultLogo from '../components/DefaultLogo';
 import { api } from '../services/api';
+import { audioFeedback } from '../utils/audioFeedback';
+
+const FRONTAL_PREP_MS = 1500;
+const TURN_PROMPT_MS = 2200;
+const RETURN_FRONT_MS = 1200;
+
+function SpeakerToggleIcon({ muted }) {
+  if (muted) {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="w-4 h-4 sm:w-5 sm:h-5"
+        aria-hidden="true"
+      >
+        <path d="M11 5L6 9H2v6h4l5 4V5z" />
+        <line x1="22" y1="9" x2="16" y2="15" />
+        <line x1="16" y1="9" x2="22" y2="15" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="w-4 h-4 sm:w-5 sm:h-5"
+      aria-hidden="true"
+    >
+      <path d="M11 5L6 9H2v6h4l5 4V5z" />
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+    </svg>
+  );
+}
 
 function LivenessDirectionSvg({ direction }) {
   const isLeft = direction === 'izquierda';
@@ -87,6 +129,7 @@ export default function KioskPage() {
     logo_url: '',
     primary_color: '#2563eb',
   });
+  const [tenantBlockError, setTenantBlockError] = useState(null);
   const [logoError, setLogoError] = useState(false);
   const [statusType, setStatusType] = useState('IN'); // 'IN' o 'OUT'
   const [gpsLocation, setGpsLocation] = useState(null);
@@ -94,26 +137,53 @@ export default function KioskPage() {
   const [successResult, setSuccessResult] = useState(null);
   const [errorMessage, setErrorMessage] = useState(null);
   const [isCameraActive, setIsCameraActive] = useState(true);
+  const [isMuted, setIsMuted] = useState(() => audioFeedback.muted);
 
-  // Estados de Prueba de Vida Activa en 2 Pasos (Anti-Spoofing)
-  const [livenessStep, setLivenessStep] = useState('idle'); // 'idle' | 'turn_prompt' | 'verifying'
+  // Estados de Prueba de Vida Activa Pausada (4 Pasos)
+  const [livenessStep, setLivenessStep] = useState('idle'); // 'idle' | 'frontal_prep' | 'turn_prompt' | 'return_front'
   const [expectedDirection, setExpectedDirection] = useState(null); // 'izquierda' | 'derecha'
   const cameraRef = useRef(null);
   const frontalFrameRef = useRef(null);
   const directionRef = useRef(null);
   const livenessTimerRef = useRef(null);
+  const resetTimerRef = useRef(null);
+  const scanSessionRef = useRef(0);
 
-  // Cargar configuración de Tenant Whitelabel (público)
+  const isScanBusy = loading || livenessStep !== 'idle';
+
+  const handleToggleMute = () => {
+    const nextMuted = audioFeedback.toggleMuted();
+    setIsMuted(nextMuted);
+    if (!nextMuted) {
+      audioFeedback.unlock();
+      audioFeedback.beepStep();
+    }
+  };
+
+  // Cargar configuración de Tenant Whitelabel (público) y aplicar variable CSS --primary-color
   useEffect(() => {
     async function loadConfig() {
       try {
         const config = await api.getConfig();
         if (config) {
-          setTenantConfig(config);
+          const resolvedName = config.name || config.company_name || 'Control de Asistencia Biométrico';
+          const resolvedColor = config.primary_color || '#2563eb';
+          setTenantConfig({
+            ...config,
+            company_name: resolvedName,
+            primary_color: resolvedColor,
+          });
+          document.documentElement.style.setProperty('--primary-color', resolvedColor);
           setLogoError(false);
+          setTenantBlockError(null);
         }
       } catch (err) {
-        console.warn('Usando configuración por defecto en kiosko:', err);
+        if (err && (err.status === 404 || err.status === 403)) {
+          setTenantBlockError(err.message);
+          setIsCameraActive(false);
+        } else {
+          console.warn('Usando configuración por defecto en kiosko:', err);
+        }
       }
     }
     loadConfig();
@@ -125,9 +195,14 @@ export default function KioskPage() {
 
   useEffect(() => {
     return () => {
+      scanSessionRef.current += 1;
       if (livenessTimerRef.current) {
         clearTimeout(livenessTimerRef.current);
       }
+      if (resetTimerRef.current) {
+        clearTimeout(resetTimerRef.current);
+      }
+      audioFeedback.stopSustainedBeep();
     };
   }, []);
 
@@ -149,31 +224,67 @@ export default function KioskPage() {
     }
   }, []);
 
-  // Paso 1: Captura frontal e inicio de instrucción aleatoria de giro
-  const handleStartLivenessScan = (frontalBase64) => {
-    if (loading || livenessStep === 'turn_prompt') return;
+  // Paso 1 (1500 ms): Desbloquear audio, iniciar beep sostenido y capturar frame_frontal
+  const handleStartLivenessScan = (fallbackFrontalBase64) => {
+    if (loading || livenessStep !== 'idle') return;
 
-    setErrorMessage(null);
-    setSuccessResult(null);
+    // Crítico para iOS Safari y Chrome móvil: desbloquear dentro del evento onClick
+    audioFeedback.unlock();
 
-    frontalFrameRef.current = frontalBase64;
-    const randomDirection = Math.random() < 0.5 ? 'izquierda' : 'derecha';
-    directionRef.current = randomDirection;
-    setExpectedDirection(randomDirection);
-    setLivenessStep('turn_prompt');
+    const sessionId = ++scanSessionRef.current;
 
     if (livenessTimerRef.current) {
       clearTimeout(livenessTimerRef.current);
+      livenessTimerRef.current = null;
+    }
+    if (resetTimerRef.current) {
+      clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
     }
 
-    // Paso 2 automático tras 1.5s para permitir el giro natural de cabeza
+    setErrorMessage(null);
+    setSuccessResult(null);
+    setExpectedDirection(null);
+    frontalFrameRef.current = null;
+    directionRef.current = null;
+
+    setLivenessStep('frontal_prep');
+    // Beep sostenido activo durante todo el proceso hasta obtener resultado
+    audioFeedback.startSustainedBeep();
+
     livenessTimerRef.current = setTimeout(() => {
-      handleCompleteLivenessTurn();
-    }, 1500);
+      if (scanSessionRef.current !== sessionId) return;
+
+      const capturedFrontal =
+        (cameraRef.current ? cameraRef.current.capture() : null) || fallbackFrontalBase64;
+
+      if (!capturedFrontal) {
+        setLivenessStep('idle');
+        audioFeedback.beepError();
+        setErrorMessage('No se pudo capturar el rostro de frente. Verifica la cámara e intenta de nuevo.');
+        return;
+      }
+
+      frontalFrameRef.current = capturedFrontal;
+
+      // Paso 2 (2200 ms): Instrucción aleatoria de giro de cabeza
+      const randomDirection = Math.random() < 0.5 ? 'izquierda' : 'derecha';
+      directionRef.current = randomDirection;
+      setExpectedDirection(randomDirection);
+      setLivenessStep('turn_prompt');
+
+      livenessTimerRef.current = setTimeout(() => {
+        if (scanSessionRef.current !== sessionId) return;
+        handleCompleteLivenessTurn(sessionId);
+      }, TURN_PROMPT_MS);
+    }, FRONTAL_PREP_MS);
   };
 
-  // Paso 2: Captura del frame con giro y envío de ambos frames al backend
-  const handleCompleteLivenessTurn = async () => {
+  // Paso 2 -> Paso 3 (1200 ms) -> Paso 4: Captura del giro, regreso al frente y validación backend
+  const handleCompleteLivenessTurn = async (explicitSessionId) => {
+    const sessionId = typeof explicitSessionId === 'number' ? explicitSessionId : scanSessionRef.current;
+    if (scanSessionRef.current !== sessionId) return;
+
     if (livenessTimerRef.current) {
       clearTimeout(livenessTimerRef.current);
       livenessTimerRef.current = null;
@@ -185,49 +296,82 @@ export default function KioskPage() {
 
     if (!frameFrontal || !frameGiro || !direction) {
       setLivenessStep('idle');
+      audioFeedback.beepError();
       setErrorMessage('No se pudo capturar la secuencia de prueba de vida. Intenta de nuevo.');
       return;
     }
 
-    setLivenessStep('verifying');
+    // Acento breve al completar el giro mientras el beep sostenido continúa hasta terminar
+    audioFeedback.beepTurnDone();
+
+    // Paso 3: Regreso al frente (1200 ms) en paralelo con el envío al backend
+    setLivenessStep('return_front');
     setLoading(true);
     setErrorMessage(null);
 
+    const minReturnDelay = new Promise((resolve) => {
+      livenessTimerRef.current = setTimeout(resolve, RETURN_FRONT_MS);
+    });
+
     try {
-      const response = await api.checkIn({
-        frameFrontal,
-        frameGiro,
-        expectedDirection: direction,
-        latitude: gpsLocation ? gpsLocation.latitude : null,
-        longitude: gpsLocation ? gpsLocation.longitude : null,
-        status: statusType,
-        source: 'web_mobile',
-      });
+      const [response] = await Promise.all([
+        api.checkIn({
+          frameFrontal,
+          frameGiro,
+          expectedDirection: direction,
+          latitude: gpsLocation ? gpsLocation.latitude : null,
+          longitude: gpsLocation ? gpsLocation.longitude : null,
+          status: statusType,
+          source: 'web_mobile',
+        }),
+        minReturnDelay,
+      ]);
+
+      if (scanSessionRef.current !== sessionId) return;
+
+      // Paso 4: Detiene el beep sostenido y reproduce sonido de éxito
+      audioFeedback.beepSuccess();
 
       setSuccessResult(response);
       setIsCameraActive(false);
       setLivenessStep('idle');
 
-      setTimeout(() => {
-        handleReset();
+      resetTimerRef.current = setTimeout(() => {
+        if (scanSessionRef.current === sessionId) {
+          handleReset();
+        }
       }, 7000);
     } catch (err) {
+      await minReturnDelay;
+      if (scanSessionRef.current !== sessionId) return;
+
+      // Paso 4: Detiene el beep sostenido y reproduce tono de error
+      audioFeedback.beepError();
       setErrorMessage(err.message || 'Error al procesar el reconocimiento facial y prueba de vida.');
       setLivenessStep('idle');
     } finally {
-      setLoading(false);
+      if (scanSessionRef.current === sessionId) {
+        setLoading(false);
+      }
     }
   };
 
   const handleReset = () => {
+    scanSessionRef.current += 1;
     if (livenessTimerRef.current) {
       clearTimeout(livenessTimerRef.current);
       livenessTimerRef.current = null;
     }
+    if (resetTimerRef.current) {
+      clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+    audioFeedback.stopSustainedBeep();
     setSuccessResult(null);
     setErrorMessage(null);
     setLivenessStep('idle');
     setExpectedDirection(null);
+    setLoading(false);
     setIsCameraActive(true);
   };
 
@@ -236,27 +380,60 @@ export default function KioskPage() {
     <div className="inline-flex items-center gap-2.5 backdrop-blur-md bg-slate-900/80 border border-slate-700/80 rounded-2xl px-3 py-1.5 shadow-lg transition-all duration-300 max-w-full">
       <span
         className={`w-2 h-2 rounded-full shrink-0 ${
-          livenessStep === 'turn_prompt'
+          livenessStep === 'frontal_prep'
+            ? 'bg-sky-400 animate-ping'
+            : livenessStep === 'turn_prompt'
             ? 'bg-emerald-400 animate-ping'
-            : livenessStep === 'verifying'
+            : livenessStep === 'return_front'
             ? 'bg-blue-400 animate-pulse'
             : 'bg-emerald-400'
         }`}
       />
       <div className="min-w-0">
         <span className="text-[11px] sm:text-xs font-semibold text-slate-100 block truncate">
-          {livenessStep === 'turn_prompt' && expectedDirection
-            ? `Paso 2 de 2: Gira levemente a la ${expectedDirection}`
-            : livenessStep === 'verifying'
-            ? 'Validando biometría facial 3D...'
-            : 'Paso 1 de 2: Mira al frente'}
+          {livenessStep === 'frontal_prep'
+            ? 'Paso 1 de 3: Mira de frente a la cámara'
+            : livenessStep === 'turn_prompt' && expectedDirection
+            ? `Paso 2 de 3: Gira lentamente a la ${expectedDirection}`
+            : livenessStep === 'return_front'
+            ? 'Paso 3 de 3: Vuelve a mirar a la cámara'
+            : 'Listo • Mira de frente al iniciar'}
         </span>
       </div>
     </div>
   );
 
+  if (tenantBlockError) {
+    return (
+      <div className="min-h-screen bg-slate-900 text-slate-100 flex items-center justify-center p-6 font-sans">
+        <div className="max-w-md w-full bg-slate-800 border border-slate-700 rounded-2xl p-6 text-center shadow-2xl">
+          <DefaultLogo className="h-20 w-20 text-slate-400 mx-auto mb-3" />
+          <h1 className="text-xl font-bold text-white mb-2">Acceso No Disponible</h1>
+          <p className="text-sm text-slate-300">{tenantBlockError}</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col justify-between p-4 sm:p-6 font-sans select-none">
+    <div className="relative min-h-screen bg-slate-900 text-slate-100 flex flex-col justify-between p-4 sm:p-6 font-sans select-none">
+      {/* Botón discreto de silencio en esquina superior derecha */}
+      <button
+        type="button"
+        onClick={handleToggleMute}
+        aria-label={isMuted ? 'Activar tonos de escaneo' : 'Silenciar tonos de escaneo'}
+        aria-pressed={isMuted}
+        title={isMuted ? 'Audio silenciado (clic para activar)' : 'Audio activo (clic para silenciar)'}
+        className={`fixed top-3.5 right-3.5 sm:top-5 sm:right-5 z-30 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border backdrop-blur-md text-xs font-semibold transition shadow-lg active:scale-95 ${
+          isMuted
+            ? 'bg-slate-800/85 border-slate-700 text-slate-400 hover:text-slate-200'
+            : 'bg-slate-800/85 border-emerald-500/40 text-emerald-300 hover:bg-slate-800'
+        }`}
+      >
+        <SpeakerToggleIcon muted={isMuted} />
+        <span className="hidden sm:inline">{isMuted ? 'Silenciado' : 'Audio'}</span>
+      </button>
+
       {/* 1. Encabezado Limpio con Logo Protagonista */}
       <header className="flex flex-col items-center justify-center pt-1 sm:pt-3">
         {tenantConfig.logo_url && !logoError ? (
@@ -286,8 +463,11 @@ export default function KioskPage() {
         <div className="w-full grid grid-cols-2 gap-3 mb-4">
           <button
             type="button"
-            disabled={loading || livenessStep === 'turn_prompt'}
-            onClick={() => setStatusType('IN')}
+            disabled={isScanBusy}
+            onClick={() => {
+              audioFeedback.unlock();
+              setStatusType('IN');
+            }}
             className={`flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-bold transition-all shadow-md active:scale-95 text-sm sm:text-base ${
               statusType === 'IN'
                 ? 'bg-emerald-600 text-white ring-2 ring-emerald-400 shadow-emerald-900/50'
@@ -300,8 +480,11 @@ export default function KioskPage() {
 
           <button
             type="button"
-            disabled={loading || livenessStep === 'turn_prompt'}
-            onClick={() => setStatusType('OUT')}
+            disabled={isScanBusy}
+            onClick={() => {
+              audioFeedback.unlock();
+              setStatusType('OUT');
+            }}
             className={`flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-bold transition-all shadow-md active:scale-95 text-sm sm:text-base ${
               statusType === 'OUT'
                 ? 'bg-amber-600 text-white ring-2 ring-amber-400 shadow-amber-900/50'
@@ -324,7 +507,11 @@ export default function KioskPage() {
               ¡Marcaje Exitoso!
             </h2>
             <p className="text-sm font-semibold text-emerald-400 uppercase tracking-wide mb-4">
-              {successResult.status === 'IN' ? 'Entrada Registrada' : 'Salida Registrada'}
+              {successResult.status === 'IN'
+                ? successResult.is_late
+                  ? 'Entrada Registrada (Con Retardo)'
+                  : 'Entrada Registrada'
+                : 'Salida Registrada'}
             </p>
 
             <div className="bg-slate-900/80 rounded-xl p-4 text-left border border-slate-700 space-y-2 mb-5">
@@ -356,21 +543,22 @@ export default function KioskPage() {
 
             <button
               onClick={handleReset}
-              className="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl transition flex items-center justify-center gap-2 shadow-lg"
+              style={{ backgroundColor: 'var(--primary-color, #2563eb)' }}
+              className="w-full py-3 hover:opacity-95 text-white font-semibold rounded-xl transition flex items-center justify-center gap-2 shadow-lg"
             >
               <RefreshCw className="w-4 h-4" />
               Siguiente Marcaje
             </button>
           </div>
         ) : (
-          /* Visor de Cámara y Modal Glassmorphism de Prueba de Vida en 2 Pasos */
+          /* Visor de Cámara y Modal Glassmorphism de Prueba de Vida */
           <div className="w-full bg-slate-800/75 backdrop-blur-md border border-slate-700/80 rounded-2xl p-3.5 sm:p-4 shadow-2xl flex flex-col items-center">
             {isCameraActive && (
               <div className="w-full">
                 <CameraCapture
                   ref={cameraRef}
                   onCapture={handleStartLivenessScan}
-                  isLoading={loading || livenessStep === 'turn_prompt'}
+                  isLoading={isScanBusy}
                   showCaptureButton={livenessStep === 'idle'}
                   captureButtonText="Iniciar Escaneo con Prueba de Vida"
                   captureButtonLoadingText="Verificando Identidad y Prueba de Vida..."
@@ -379,48 +567,86 @@ export default function KioskPage() {
                   livenessActive={livenessStep === 'turn_prompt'}
                 />
 
-                {/* MODAL / TARJETA GLASSMORPHISM DE PRUEBA DE VIDA (Paso 2 y Validación) */}
+                {/* PASO 1: PREPARACIÓN Y CAPTURA FRONTAL (1500 ms) */}
+                {livenessStep === 'frontal_prep' && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="mt-3.5 w-full backdrop-blur-md bg-slate-900/85 border border-sky-500/35 rounded-2xl p-4 shadow-2xl animate-fade-in"
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                        <ScanFace className="w-3.5 h-3.5" />
+                        <span>Paso 1 de 3 • Captura Frontal</span>
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-400">1.5 s</span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5 mb-3.5">
+                      <div className="h-1.5 rounded-full bg-slate-700 overflow-hidden">
+                        <div
+                          key="progress-step-1"
+                          className="h-full bg-sky-400 rounded-full animate-liveness-progress"
+                          style={{ animationDuration: `${FRONTAL_PREP_MS}ms` }}
+                        />
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-700" />
+                      <div className="h-1.5 rounded-full bg-slate-700" />
+                    </div>
+
+                    <p className="text-sm sm:text-base font-bold text-white leading-snug">
+                      Mira de frente a la cámara
+                    </p>
+                    <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                      Mantén tu rostro centrado dentro del óvalo mientras dura el escaneo.
+                    </p>
+                  </div>
+                )}
+
+                {/* PASO 2: GIRO DE CABEZA (2200 ms) */}
                 {livenessStep === 'turn_prompt' && expectedDirection && (
                   <div
                     role="status"
                     aria-live="polite"
                     className="mt-3.5 w-full backdrop-blur-md bg-slate-900/85 border border-emerald-500/35 rounded-2xl p-4 shadow-2xl animate-fade-in"
                   >
-                    {/* Barra de progreso por pasos */}
                     <div className="flex items-center justify-between gap-2 mb-3">
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-400">
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Paso 2 de 2 • Prueba de Vida</span>
+                        <span>Paso 2 de 3 • Prueba de Vida</span>
                       </span>
                       <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
                         {expectedDirection === 'izquierda' ? '← Izquierda' : 'Derecha →'}
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-1.5 mb-3.5">
+                    <div className="grid grid-cols-3 gap-1.5 mb-3.5">
                       <div className="h-1.5 rounded-full bg-emerald-500" />
                       <div className="h-1.5 rounded-full bg-slate-700 overflow-hidden">
-                        <div className="h-full bg-emerald-400 rounded-full animate-liveness-progress" />
+                        <div
+                          key="progress-step-2"
+                          className="h-full bg-emerald-400 rounded-full animate-liveness-progress"
+                          style={{ animationDuration: `${TURN_PROMPT_MS}ms` }}
+                        />
                       </div>
+                      <div className="h-1.5 rounded-full bg-slate-700" />
                     </div>
 
-                    {/* Guía visual con SVG animado + Instrucción de alto contraste */}
                     <div className="flex items-center gap-3.5">
                       <LivenessDirectionSvg direction={expectedDirection} />
                       <div className="flex-1 min-w-0">
                         <p className="text-sm sm:text-base font-bold text-white leading-snug">
-                          Gira levemente a la {expectedDirection}
+                          Ahora gira lentamente tu cabeza a la {expectedDirection}
                         </p>
                         <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
-                          Mantén tu rostro visible en el visor; la captura 3D es automática.
+                          Espera el tono de confirmación para volver a mirar al frente.
                         </p>
                       </div>
                     </div>
 
-                    {/* Acción táctil opcional sin colores estridentes */}
                     <button
                       type="button"
-                      onClick={handleCompleteLivenessTurn}
+                      onClick={() => handleCompleteLivenessTurn()}
                       className="mt-3.5 w-full py-2.5 px-4 bg-slate-800/90 hover:bg-slate-700/90 border border-slate-600/80 text-slate-100 font-semibold rounded-xl transition active:scale-[0.99] flex items-center justify-center gap-2 text-xs sm:text-sm"
                     >
                       <ScanFace className="w-4 h-4 text-emerald-400" />
@@ -429,25 +655,52 @@ export default function KioskPage() {
                   </div>
                 )}
 
-                {livenessStep === 'verifying' && (
-                  <div className="mt-3.5 w-full backdrop-blur-md bg-slate-900/85 border border-slate-700/80 rounded-2xl p-4 shadow-xl flex items-center gap-3 animate-fade-in">
-                    <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
-                      <RefreshCw className="w-5 h-5 animate-spin" />
+                {/* PASO 3: REGRESO AL FRENTE Y VALIDACIÓN (1200 ms) */}
+                {livenessStep === 'return_front' && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="mt-3.5 w-full backdrop-blur-md bg-slate-900/85 border border-blue-500/35 rounded-2xl p-4 shadow-xl animate-fade-in"
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-blue-400">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Paso 3 de 3 • Validación</span>
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-400">Verificando...</span>
                     </div>
-                    <div>
-                      <p className="text-sm font-bold text-white">
-                        Verificando identidad y movimiento 3D...
-                      </p>
-                      <p className="text-xs text-slate-400">
-                        Validando huella facial contra colaboradores activos
-                      </p>
+
+                    <div className="grid grid-cols-3 gap-1.5 mb-3.5">
+                      <div className="h-1.5 rounded-full bg-emerald-500" />
+                      <div className="h-1.5 rounded-full bg-emerald-500" />
+                      <div className="h-1.5 rounded-full bg-slate-700 overflow-hidden">
+                        <div
+                          key="progress-step-3"
+                          className="h-full bg-blue-400 rounded-full animate-liveness-progress"
+                          style={{ animationDuration: `${RETURN_FRONT_MS}ms` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <div className="p-2.5 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-400">
+                        <RefreshCw className="w-5 h-5 animate-spin" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-bold text-white">
+                          Listo, vuelve a mirar a la cámara
+                        </p>
+                        <p className="text-xs text-slate-400">
+                          Validando huella facial y prueba de vida 3D...
+                        </p>
+                      </div>
                     </div>
                   </div>
                 )}
               </div>
             )}
 
-            {/* Mensajes de Alerta / Error (Tonos rose integrados al sistema) */}
+            {/* Mensajes de Alerta / Error */}
             {errorMessage && (
               <div className="w-full mt-3.5 p-3.5 backdrop-blur-md bg-rose-500/15 border border-rose-500/35 text-rose-200 rounded-2xl flex items-start gap-2.5 text-xs sm:text-sm animate-fade-in">
                 <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-rose-400" />
@@ -465,11 +718,13 @@ export default function KioskPage() {
                 <span>{gpsLocation ? 'GPS Calibrado' : 'Ubicación On-Premise'}</span>
               </span>
               <span className="text-emerald-400 font-semibold">
-                {livenessStep === 'turn_prompt'
-                  ? 'Paso 2 de 2 • Giro activo'
-                  : livenessStep === 'verifying'
-                  ? 'Procesando...'
-                  : 'Paso 1 de 2 • Mira al frente'}
+                {livenessStep === 'frontal_prep'
+                  ? 'Paso 1 de 3 • Mira de frente'
+                  : livenessStep === 'turn_prompt'
+                  ? 'Paso 2 de 3 • Giro activo'
+                  : livenessStep === 'return_front'
+                  ? 'Paso 3 de 3 • Regresando al frente'
+                  : 'Listo para escanear'}
               </span>
             </div>
           </div>

@@ -68,7 +68,6 @@ export default function AttendanceLogs({ tenantConfig }) {
                   <th className="py-3.5 px-4">Empleado</th>
                   <th className="py-3.5 px-4">Tipo</th>
                   <th className="py-3.5 px-4">Dirección Resuelta (Texto Plano)</th>
-                  <th className="py-3.5 px-4 text-center">Score Biométrico</th>
                   <th className="py-3.5 px-4 text-center">Origen</th>
                 </tr>
               </thead>
@@ -110,19 +109,33 @@ export default function AttendanceLogs({ tenantConfig }) {
                       </td>
 
                       <td className="py-3 px-4 text-xs text-slate-700 max-w-xs">
-                        <div className="flex items-start space-x-1.5">
-                          <MapPin className="w-4 h-4 text-slate-400 flex-shrink-0 mt-0.5" />
-                          <span className="font-medium leading-relaxed">{record.location_address}</span>
-                        </div>
-                      </td>
-
-                      <td className="py-3 px-4 whitespace-nowrap text-center text-xs">
-                        {record.similarity_score !== null && record.similarity_score !== undefined ? (
-                          <span className="font-mono bg-blue-50 text-blue-700 font-semibold px-2 py-0.5 rounded border border-blue-200">
-                            {(record.similarity_score * 100).toFixed(1)}%
-                          </span>
+                        {record.maps_url || (record.latitude != null && record.longitude != null) ? (
+                          <a
+                            href={
+                              record.maps_url ||
+                              `https://www.google.com/maps?q=${record.latitude},${record.longitude}`
+                            }
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex items-start space-x-1.5 text-slate-700 hover:text-blue-600 transition"
+                          >
+                            <MapPin className="w-4 h-4 text-blue-500 flex-shrink-0 mt-0.5" />
+                            <span>
+                              <span className="font-medium leading-relaxed underline decoration-slate-300">
+                                {record.location_address}
+                              </span>
+                              {record.latitude != null && record.longitude != null && (
+                                <span className="block text-[10px] font-mono text-blue-600 mt-0.5">
+                                  {Number(record.latitude).toFixed(5)}, {Number(record.longitude).toFixed(5)}
+                                </span>
+                              )}
+                            </span>
+                          </a>
                         ) : (
-                          <span className="text-slate-400">-</span>
+                          <div className="flex items-start space-x-1.5">
+                            <MapPin className="w-4 h-4 text-slate-400 flex-shrink-0 mt-0.5" />
+                            <span className="font-medium leading-relaxed">{record.location_address}</span>
+                          </div>
                         )}
                       </td>
 

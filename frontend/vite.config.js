@@ -9,13 +9,13 @@ export default defineConfig({
     proxy: {
       '/api': {
         target: 'http://backend:8000',
-        changeOrigin: true,
+        changeOrigin: false,
         // Fallback para dev local fuera de docker
         router: () => 'http://127.0.0.1:8000',
       },
       '/storage': {
         target: 'http://backend:8000',
-        changeOrigin: true,
+        changeOrigin: false,
         router: () => 'http://127.0.0.1:8000',
       }
     }

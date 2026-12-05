@@ -1,9 +1,22 @@
 /**
- * Capa de Servicios API para el Frontend (Kiosko + Panel Admin)
+ * Capa de Servicios API para el Frontend (Kiosko + Panel Admin Tenant + Consola SuperAdmin)
  * Incluye normalización estricta de errores para mostrar siempre mensajes claros en español.
  */
 
 const API_BASE = '/api';
+
+export function isSuperAdminHost() {
+  if (typeof window === 'undefined') return false;
+  return window.location.hostname.toLowerCase().startsWith('admin.');
+}
+
+export function getTokenStorageKey() {
+  return isSuperAdminHost() ? 'superadmin_token' : 'admin_token';
+}
+
+export function getUserStorageKey() {
+  return isSuperAdminHost() ? 'superadmin_user' : 'admin_user';
+}
 
 const FIELD_NAMES_ES = {
   frame_frontal: 'fotografía frontal',
@@ -14,18 +27,24 @@ const FIELD_NAMES_ES = {
   first_name: 'nombres',
   last_name: 'apellidos',
   dismissal_reason: 'motivo de la baja',
+  justificacion_retraso: 'justificación de retraso',
   username: 'usuario',
   password: 'contraseña',
   new_password: 'nueva contraseña',
   master_recovery_password: 'contraseña maestra de recuperación',
   company_name: 'nombre de la empresa',
+  name: 'nombre',
+  subdomain: 'subdominio',
+  entry_time: 'hora de entrada',
+  tolerance_minutes: 'minutos de tolerancia',
   logo_url: 'URL del logotipo',
+  primary_color: 'color primario',
   year: 'año',
   month: 'mes',
 };
 
 function getAuthHeader() {
-  const token = localStorage.getItem('admin_token');
+  const token = localStorage.getItem(getTokenStorageKey());
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -36,9 +55,9 @@ function getStatusFallbackMessage(status) {
     case 401:
       return 'Tu sesión administrativa ha expirado o las credenciales son incorrectas.';
     case 403:
-      return 'No tienes permisos para realizar esta acción.';
+      return 'No tienes permisos para realizar esta acción o se alcanzó el límite de tu suscripción.';
     case 404:
-      return 'No se encontró coincidencia con ningún colaborador activo.';
+      return 'No se encontró el recurso solicitado.';
     case 413:
       return 'La fotografía es demasiado pesada. Intenta con una imagen más ligera.';
     case 422:
@@ -47,7 +66,7 @@ function getStatusFallbackMessage(status) {
     case 502:
     case 503:
     case 504:
-      return 'El servidor local está ocupado o en mantenimiento temporal. Intenta en unos segundos.';
+      return 'El servidor está ocupado o en mantenimiento temporal. Intenta en unos segundos.';
     default:
       return 'Ocurrió un inconveniente al comunicarse con el servidor.';
   }
@@ -114,7 +133,7 @@ async function safeFetch(url, options) {
     return await fetch(url, options);
   } catch (_networkErr) {
     throw new Error(
-      'No se pudo conectar con el servidor biométrico local. Verifica tu conexión de red e intenta nuevamente.'
+      'No se pudo conectar con el servidor biométrico. Verifica tu conexión de red e intenta nuevamente.'
     );
   }
 }
@@ -130,12 +149,14 @@ async function handleResponse(response) {
     }
 
     if (response.status === 401 && window.location.pathname.startsWith('/admin')) {
-      localStorage.removeItem('admin_token');
-      localStorage.removeItem('admin_user');
+      localStorage.removeItem(getTokenStorageKey());
+      localStorage.removeItem(getUserStorageKey());
       window.dispatchEvent(new CustomEvent('auth:expired', { detail: errorDetail }));
     }
 
-    throw new Error(errorDetail);
+    const err = new Error(errorDetail);
+    err.status = response.status;
+    throw err;
   }
   return response.json();
 }
@@ -158,12 +179,14 @@ async function downloadBinaryFile(url, fallbackFilename) {
     }
 
     if (response.status === 401 && window.location.pathname.startsWith('/admin')) {
-      localStorage.removeItem('admin_token');
-      localStorage.removeItem('admin_user');
+      localStorage.removeItem(getTokenStorageKey());
+      localStorage.removeItem(getUserStorageKey());
       window.dispatchEvent(new CustomEvent('auth:expired', { detail: errorDetail }));
     }
 
-    throw new Error(errorDetail);
+    const err = new Error(errorDetail);
+    err.status = response.status;
+    throw err;
   }
 
   const blob = await response.blob();
@@ -194,6 +217,21 @@ export const api = {
     return handleResponse(res);
   },
 
+  async changePassword(newPassword, tempToken = null) {
+    const authHeaders = tempToken
+      ? { Authorization: `Bearer ${tempToken}` }
+      : getAuthHeader();
+    const res = await safeFetch(`${API_BASE}/auth/change-password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders,
+      },
+      body: JSON.stringify({ new_password: newPassword }),
+    });
+    return handleResponse(res);
+  },
+
   async recoverPassword(username, masterRecoveryPassword, newPassword) {
     const res = await safeFetch(`${API_BASE}/auth/recover`, {
       method: 'POST',
@@ -207,7 +245,7 @@ export const api = {
     return handleResponse(res);
   },
 
-  // --- Whitelabel / Configuración ---
+  // --- Whitelabel / Configuración del Tenant ---
   async getConfig() {
     const res = await safeFetch(`${API_BASE}/config`);
     return handleResponse(res);
@@ -225,7 +263,54 @@ export const api = {
     return handleResponse(res);
   },
 
-  // --- Gestión de Empleados (Protegido con JWT) ---
+  // --- Horarios del Tenant ---
+  async getSchedules() {
+    const res = await safeFetch(`${API_BASE}/schedules`, {
+      headers: { ...getAuthHeader() },
+    });
+    return handleResponse(res);
+  },
+
+  async createSchedule(scheduleData) {
+    const res = await safeFetch(`${API_BASE}/schedules`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeader(),
+      },
+      body: JSON.stringify(scheduleData),
+    });
+    return handleResponse(res);
+  },
+
+  async updateSchedule(scheduleId, scheduleData) {
+    const res = await safeFetch(`${API_BASE}/schedules/${scheduleId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeader(),
+      },
+      body: JSON.stringify(scheduleData),
+    });
+    return handleResponse(res);
+  },
+
+  async deleteSchedule(scheduleId) {
+    const res = await safeFetch(`${API_BASE}/schedules/${scheduleId}`, {
+      method: 'DELETE',
+      headers: { ...getAuthHeader() },
+    });
+    return handleResponse(res);
+  },
+
+  // --- Gestión de Empleados y Licencias (Protegido con JWT) ---
+  async getLicenseStatus() {
+    const res = await safeFetch(`${API_BASE}/employees/license`, {
+      headers: { ...getAuthHeader() },
+    });
+    return handleResponse(res);
+  },
+
   async getEmployees(includeDismissed = true) {
     const res = await safeFetch(`${API_BASE}/employees?include_dismissed=${includeDismissed}`, {
       headers: {
@@ -247,6 +332,18 @@ export const api = {
     return handleResponse(res);
   },
 
+  async updateEmployee(employeeId, employeeData) {
+    const res = await safeFetch(`${API_BASE}/employees/${employeeId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeader(),
+      },
+      body: JSON.stringify(employeeData),
+    });
+    return handleResponse(res);
+  },
+
   async dismissEmployee(employeeId, reason) {
     const res = await safeFetch(`${API_BASE}/employees/${employeeId}/dismiss`, {
       method: 'POST',
@@ -259,7 +356,18 @@ export const api = {
     return handleResponse(res);
   },
 
-  // --- Marcaje y Asistencia (con Prueba de Vida Activa en 2 Pasos) ---
+  async reactivateEmployee(employeeId) {
+    const res = await safeFetch(`${API_BASE}/employees/${employeeId}/reactivate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeader(),
+      },
+    });
+    return handleResponse(res);
+  },
+
+  // --- Marcaje, Asistencia y Justificaciones ---
   async checkIn({
     frameFrontal,
     frameGiro,
@@ -285,11 +393,23 @@ export const api = {
     return handleResponse(res);
   },
 
-  async getAttendanceLogs(limit = 100) {
+  async getAttendanceLogs(limit = 150) {
     const res = await safeFetch(`${API_BASE}/attendance/logs?limit=${limit}`, {
       headers: {
         ...getAuthHeader(),
       },
+    });
+    return handleResponse(res);
+  },
+
+  async justifyAttendance(attendanceId, justificacionText) {
+    const res = await safeFetch(`${API_BASE}/attendance/${attendanceId}/justify`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeader(),
+      },
+      body: JSON.stringify({ justificacion_retraso: justificacionText }),
     });
     return handleResponse(res);
   },
@@ -318,5 +438,98 @@ export const api = {
       `${API_BASE}/reports/export/excel?year=${encodeURIComponent(year)}&month=${encodeURIComponent(month)}`,
       `reporte_asistencia_${year}_${mm}.xlsx`
     );
+  },
+
+  // --- Consola Global SuperAdmin (exclusivo desde admin.*) ---
+  async getSuperAdminPlans() {
+    const res = await safeFetch(`${API_BASE}/superadmin/plans`, {
+      headers: { ...getAuthHeader() },
+    });
+    return handleResponse(res);
+  },
+
+  async getSuperAdminCompanies() {
+    const res = await safeFetch(`${API_BASE}/superadmin/companies`, {
+      headers: { ...getAuthHeader() },
+    });
+    return handleResponse(res);
+  },
+
+  async createSuperAdminCompany(companyData) {
+    const res = await safeFetch(`${API_BASE}/superadmin/companies`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeader(),
+      },
+      body: JSON.stringify(companyData),
+    });
+    return handleResponse(res);
+  },
+
+  async updateSuperAdminCompany(empresaId, companyData) {
+    const res = await safeFetch(`${API_BASE}/superadmin/companies/${empresaId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeader(),
+      },
+      body: JSON.stringify(companyData),
+    });
+    return handleResponse(res);
+  },
+
+  async updateSuperAdminSubscription(empresaId, subData) {
+    const res = await safeFetch(`${API_BASE}/superadmin/companies/${empresaId}/subscription`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeader(),
+      },
+      body: JSON.stringify(subData),
+    });
+    return handleResponse(res);
+  },
+
+  // --- Cuentas Admin Dinámicas por Tenant (SuperAdmin) ---
+  async getTenantAdmins(empresaId) {
+    const res = await safeFetch(`${API_BASE}/superadmin/tenants/${empresaId}/admins`, {
+      headers: { ...getAuthHeader() },
+    });
+    return handleResponse(res);
+  },
+
+  async createTenantAdmin(empresaId, username) {
+    const res = await safeFetch(`${API_BASE}/superadmin/tenants/${empresaId}/admins`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeader(),
+      },
+      body: JSON.stringify({ username }),
+    });
+    return handleResponse(res);
+  },
+
+  async resetTenantAdminPassword(empresaId, adminId) {
+    const res = await safeFetch(
+      `${API_BASE}/superadmin/tenants/${empresaId}/admins/${adminId}/reset-password`,
+      {
+        method: 'POST',
+        headers: { ...getAuthHeader() },
+      }
+    );
+    return handleResponse(res);
+  },
+
+  async deleteTenantAdmin(empresaId, adminId) {
+    const res = await safeFetch(
+      `${API_BASE}/superadmin/tenants/${empresaId}/admins/${adminId}`,
+      {
+        method: 'DELETE',
+        headers: { ...getAuthHeader() },
+      }
+    );
+    return handleResponse(res);
   },
 };

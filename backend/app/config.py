@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     APP_NAME: str = "On-Premise Biometric Attendance System"
     ENVIRONMENT: str = "production"
     DEBUG: bool = False
+    DEBUG_DEFAULT_ENTRY_TIME: str = "09:00"
+    DEBUG_DEFAULT_TOLERANCE_MINUTES: int = 10
 
     # Identidad Corporativa / Cliente configurable desde .env
     COMPANY_NAME: str = "Grupo Corporativo On-Premise"
@@ -38,9 +40,16 @@ class Settings(BaseSettings):
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 30  # 30 días para terminales y paneles administrativos on-premise
     ADMIN_MASTER_RECOVERY_PASSWORD: str = "MasterRecoverySecret2026!"
 
-    # Default Admin Credentials
+    # Default Admin Credentials (Tenant)
     DEFAULT_ADMIN_USER: str = "admin"
     DEFAULT_ADMIN_PASS: str = "Admin2026!"
+
+    # SuperAdmin Credentials & Multi-Tenant Settings
+    SUPERADMIN_USER: str = "superadmin"
+    SUPERADMIN_PASS: str = "SuperAdmin2026!"
+    APP_DOMAIN: str = "dominio.com"
+    DEFAULT_TENANT_SUBDOMAIN: str = "principal"
+    APP_TIMEZONE: str = "America/Mexico_City"
 
     # Biometric Recognition (SFace Cosine Threshold = 0.50)
     FACE_SIMILARITY_THRESHOLD: float = 0.50

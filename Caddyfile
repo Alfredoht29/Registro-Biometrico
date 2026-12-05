@@ -1,0 +1,42 @@
+# =============================================================================
+# Caddyfile - Reverse Proxy Multi-Tenant por Subdominios
+# Enruta *.dominio.com y admin.dominio.com a la instancia única compartida
+# preservando estrictamente la cabecera Host hacia backend y frontend.
+# =============================================================================
+
+(shared_app_proxy) {
+	@api path /api/*
+	handle @api {
+		reverse_proxy backend:8000 {
+			header_up Host {http.request.host}
+			header_up X-Real-IP {http.request.remote.host}
+			header_up X-Forwarded-Proto {http.request.scheme}
+		}
+	}
+
+	@storage path /storage/*
+	handle @storage {
+		reverse_proxy backend:8000 {
+			header_up Host {http.request.host}
+			header_up X-Real-IP {http.request.remote.host}
+		}
+	}
+
+	handle {
+		reverse_proxy frontend:80 {
+			header_up Host {http.request.host}
+			header_up X-Real-IP {http.request.remote.host}
+			header_up X-Forwarded-Proto {http.request.scheme}
+		}
+	}
+}
+
+admin.{$APP_DOMAIN:dominio.com}, *.{$APP_DOMAIN:dominio.com} {
+	tls {$CADDY_TLS:internal}
+	import shared_app_proxy
+}
+
+# Soporte HTTP local / LAN (*.localhost, admin.localhost, *.dominio.com en puerto 80)
+:80 {
+	import shared_app_proxy
+}

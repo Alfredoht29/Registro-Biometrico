@@ -205,12 +205,6 @@ export default function AttendanceView({ tenantConfig }) {
                 {result.status === 'IN' ? 'Entrada' : 'Salida'}
               </span>
             </div>
-
-            {result.similarity_score !== undefined && (
-              <div className="text-[11px] text-slate-400 pt-1 text-right">
-                Similitud Biométrica: <span className="font-mono text-slate-700 font-semibold">{(result.similarity_score * 100).toFixed(1)}%</span>
-              </div>
-            )}
           </div>
 
           <button

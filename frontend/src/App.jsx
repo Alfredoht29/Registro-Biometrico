@@ -3,25 +3,27 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import KioskPage from './pages/KioskPage';
 import AdminLoginPage from './pages/AdminLoginPage';
 import AdminDashboardPage from './pages/AdminDashboardPage';
+import SuperAdminDashboardPage, { SuperAdminLoginPage } from './pages/SuperAdminPage';
+import { isSuperAdminHost, getTokenStorageKey, getUserStorageKey } from './services/api';
 
 export default function App() {
-  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
+  const superAdminMode = isSuperAdminHost();
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authChecking, setAuthChecking] = useState(true);
-
   const [sessionExpiredMsg, setSessionExpiredMsg] = useState(null);
 
-  // Verificar si ya existe token válido en localStorage
   useEffect(() => {
-    const token = localStorage.getItem('admin_token');
+    const token = localStorage.getItem(getTokenStorageKey());
     if (token) {
-      setIsAdminAuthenticated(true);
+      setIsAuthenticated(true);
     }
     setAuthChecking(false);
 
-    // Escuchar eventos de expiración de sesión (401)
     const handleAuthExpired = (e) => {
-      setIsAdminAuthenticated(false);
-      setSessionExpiredMsg(e.detail || 'Tu sesión administrativa ha expirado. Por favor inicia sesión nuevamente.');
+      setIsAuthenticated(false);
+      setSessionExpiredMsg(
+        e.detail || 'Tu sesión administrativa ha expirado. Por favor inicia sesión nuevamente.'
+      );
     };
 
     window.addEventListener('auth:expired', handleAuthExpired);
@@ -30,23 +32,46 @@ export default function App() {
 
   const handleLoginSuccess = () => {
     setSessionExpiredMsg(null);
-    setIsAdminAuthenticated(true);
+    setIsAuthenticated(true);
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('admin_token');
-    localStorage.removeItem('admin_user');
+    localStorage.removeItem(getTokenStorageKey());
+    localStorage.removeItem(getUserStorageKey());
     setSessionExpiredMsg(null);
-    setIsAdminAuthenticated(false);
+    setIsAuthenticated(false);
   };
 
   if (authChecking) {
     return (
       <div className="min-h-screen bg-slate-900 flex items-center justify-center text-white">
         <div className="text-sm text-slate-400 animate-pulse font-mono">
-          Iniciando sistema on-premise...
+          Iniciando plataforma biométrica...
         </div>
       </div>
+    );
+  }
+
+  if (superAdminMode) {
+    return (
+      <BrowserRouter>
+        <Routes>
+          <Route
+            path="/admin"
+            element={
+              isAuthenticated ? (
+                <SuperAdminDashboardPage onLogout={handleLogout} />
+              ) : (
+                <SuperAdminLoginPage
+                  onLoginSuccess={handleLoginSuccess}
+                  sessionExpiredMsg={sessionExpiredMsg}
+                />
+              )
+            }
+          />
+          <Route path="*" element={<Navigate to="/admin" replace />} />
+        </Routes>
+      </BrowserRouter>
     );
   }
 
@@ -56,11 +81,11 @@ export default function App() {
         {/* Ruta Raíz Pública: Kiosko de Marcaje sin Navbar con Logo Grande */}
         <Route path="/" element={<KioskPage />} />
 
-        {/* Ruta /admin: Login si no está autenticado, o Dashboard si está autenticado */}
+        {/* Ruta /admin del Tenant: Login o Dashboard de la Empresa */}
         <Route
           path="/admin"
           element={
-            isAdminAuthenticated ? (
+            isAuthenticated ? (
               <AdminDashboardPage onLogout={handleLogout} />
             ) : (
               <AdminLoginPage
