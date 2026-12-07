@@ -5,7 +5,6 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -260,7 +259,7 @@ async def custom_validation_exception_handler(request: Request, exc: RequestVali
 
 
 IPV4_REGEX = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
-BYPASS_TENANT_PREFIXES = ("/api/health", "/storage", "/docs", "/openapi.json", "/redoc")
+BYPASS_TENANT_PREFIXES = ("/api/health", "/docs", "/openapi.json", "/redoc")
 
 
 @app.middleware("http")
@@ -281,7 +280,7 @@ async def tenant_resolution_middleware(request: Request, call_next):
     raw_host = request.headers.get("host", "")
     host = raw_host.split(":", 1)[0].strip().lower()
 
-    if host.startswith("admin."):
+    if host == f"{settings.SUPERADMIN_SUBDOMAIN}.{settings.APP_DOMAIN}".lower():
         request.state.tenant_mode = "SUPERADMIN"
         request.state.empresa_id = None
         return await call_next(request)
@@ -338,7 +337,7 @@ app.add_middleware(
 )
 
 # Servir archivos estáticos de rostros (/storage/faces/{empresa_id}/...)
-app.mount("/storage", StaticFiles(directory=str(settings.STORAGE_DIR)), name="storage")
+# Almacenamiento biometrico privado
 
 # Registrar Routers
 app.include_router(auth_routes.router)

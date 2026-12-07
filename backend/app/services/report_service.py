@@ -8,7 +8,8 @@ Servicio de Reportes Mensuales de Asistencia:
 import calendar
 import io
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from typing import Dict, Any, List, Optional
 from xml.sax.saxutils import escape as xml_escape
 
@@ -63,6 +64,23 @@ SOURCE_LABELS = {
 }
 
 
+
+def _to_local(value):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(
+        ZoneInfo(settings.APP_TIMEZONE)
+    ).replace(tzinfo=None)
+
+
+def _local_to_utc(value):
+    return value.replace(
+        tzinfo=ZoneInfo(settings.APP_TIMEZONE)
+    ).astimezone(timezone.utc).replace(tzinfo=None)
+
+
 def format_source_label(source: Optional[str]) -> str:
     if not source:
         return "Web / Móvil"
@@ -74,8 +92,9 @@ def get_available_report_periods(db: Session, empresa_id: Optional[int] = None) 
     Retorna únicamente los meses y años que cuentan con al menos un registro real
     en la tabla asistencias, ordenados del más reciente al más antiguo.
     """
-    year_col = extract("year", Asistencia.timestamp)
-    month_col = extract("month", Asistencia.timestamp)
+    local_ts = func.timezone(settings.APP_TIMEZONE, func.timezone("UTC", Asistencia.timestamp))
+    year_col = extract("year", local_ts)
+    month_col = extract("month", local_ts)
 
     query = db.query(
         year_col.label("year"),
@@ -146,7 +165,7 @@ def build_monthly_report_data(
 
     # Pre-cargar todas las asistencias del mes calendario en una sola consulta indexada
     att_query = db.query(Asistencia).filter(
-        Asistencia.timestamp >= inicio_mes, Asistencia.timestamp <= fin_mes
+        Asistencia.timestamp >= _local_to_utc(inicio_mes), Asistencia.timestamp <= _local_to_utc(fin_mes)
     )
     if empresa_id is not None:
         att_query = att_query.filter(Asistencia.empresa_id == empresa_id)
@@ -161,15 +180,15 @@ def build_monthly_report_data(
 
     for emp in all_employees:
         # Excluir si la alta fue posterior al cierre del mes
-        if emp.created_at > fin_mes:
+        if _to_local(emp.created_at) > fin_mes:
             continue
         # Excluir si la baja ocurrió antes del inicio del mes
-        if emp.dismissed_at is not None and emp.dismissed_at < inicio_mes:
+        if emp.dismissed_at is not None and _to_local(emp.dismissed_at) < inicio_mes:
             continue
 
-        inicio_efectivo = max(inicio_mes, emp.created_at)
+        inicio_efectivo = max(inicio_mes, _to_local(emp.created_at))
         fin_efectivo = (
-            min(fin_mes, emp.dismissed_at) if emp.dismissed_at is not None else fin_mes
+            min(fin_mes, _to_local(emp.dismissed_at)) if emp.dismissed_at is not None else fin_mes
         )
 
         if inicio_efectivo > fin_efectivo:
@@ -182,18 +201,18 @@ def build_monthly_report_data(
         emp_records = [
             att
             for att in att_by_emp.get(emp.id, [])
-            if inicio_efectivo <= att.timestamp <= fin_efectivo
+            if inicio_efectivo <= _to_local(att.timestamp) <= fin_efectivo
         ]
 
         dias_activos = max(1, (fin_efectivo.date() - inicio_efectivo.date()).days + 1)
-        dias_con_marcaje = len({att.timestamp.date() for att in emp_records})
+        dias_con_marcaje = len({_to_local(att.timestamp).date() for att in emp_records})
         dias_sin_marcaje = max(0, dias_activos - dias_con_marcaje)
         entradas_count = sum(1 for att in emp_records if att.status == "IN")
         salidas_count = sum(1 for att in emp_records if att.status == "OUT")
 
         estado_mes = (
             "Baja en el mes"
-            if (emp.dismissed_at is not None and emp.dismissed_at <= fin_mes)
+            if (emp.dismissed_at is not None and _to_local(emp.dismissed_at) <= fin_mes)
             else ("Activo" if emp.is_active else "Activo en corte")
         )
 
@@ -202,8 +221,8 @@ def build_monthly_report_data(
                 "employee_id": emp.id,
                 "employee_code": emp.employee_code,
                 "employee_name": emp.full_name,
-                "created_at": emp.created_at,
-                "dismissed_at": emp.dismissed_at,
+                "created_at": _to_local(emp.created_at),
+                "dismissed_at": _to_local(emp.dismissed_at),
                 "estado_mes": estado_mes,
                 "inicio_efectivo": inicio_efectivo,
                 "fin_efectivo": fin_efectivo,
@@ -223,9 +242,9 @@ def build_monthly_report_data(
                     "attendance_id": att.id,
                     "employee_code": emp.employee_code,
                     "employee_name": emp.full_name,
-                    "created_at": emp.created_at,
+                    "created_at": _to_local(emp.created_at),
                     "periodo_corte": periodo_str,
-                    "timestamp": att.timestamp,
+                    "timestamp": _to_local(att.timestamp),
                     "status": att.status,
                     "status_label": "Entrada" if att.status == "IN" else "Salida",
                     "source": att.source,
@@ -251,7 +270,7 @@ def build_monthly_report_data(
         "company_name": company_name,
         "logo_url": logo_url,
         "primary_color": primary_color,
-        "generated_at": datetime.utcnow(),
+        "generated_at": _to_local(datetime.utcnow()),
         "employee_summaries": employee_summaries,
         "detail_rows": detail_rows,
         "total_employees": len(employee_summaries),
@@ -407,7 +426,7 @@ def generate_monthly_pdf_bytes(report_data: Dict[str, Any], owner_password: str)
         Paragraph(
             xml_escape(
                 f"Rango calendario del corte: {period_range_str}  |  "
-                f"Generado (UTC): {report_data['generated_at'].strftime('%d/%m/%Y %H:%M:%S')}"
+                f"Generado (hora de Veracruz): {report_data['generated_at'].strftime('%d/%m/%Y %H:%M:%S')}"
             ),
             meta_style,
         ),

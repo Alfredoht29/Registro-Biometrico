@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     SUPERADMIN_USER: str = "superadmin"
     SUPERADMIN_PASS: str = "SuperAdmin2026!"
     APP_DOMAIN: str = "dominio.com"
+    SUPERADMIN_SUBDOMAIN: str = "adminchecador"
     DEFAULT_TENANT_SUBDOMAIN: str = "principal"
     APP_TIMEZONE: str = "America/Mexico_City"
 

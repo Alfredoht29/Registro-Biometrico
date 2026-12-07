@@ -80,11 +80,11 @@ export default function AttendanceLogs({ tenantConfig }) {
                       <td className="py-3 px-4 whitespace-nowrap text-xs text-slate-600">
                         <div className="flex items-center space-x-1.5 font-medium text-slate-900">
                           <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                          <span>{dateObj.toLocaleDateString('es-ES')}</span>
+                          <span>{dateObj.toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City' })}</span>
                         </div>
                         <div className="flex items-center space-x-1.5 text-slate-400 text-[11px] mt-0.5">
                           <Clock className="w-3 h-3" />
-                          <span>{dateObj.toLocaleTimeString('es-ES')}</span>
+                          <span>{dateObj.toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City' })}</span>
                         </div>
                       </td>
 

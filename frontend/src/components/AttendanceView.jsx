@@ -190,7 +190,7 @@ export default function AttendanceView({ tenantConfig }) {
               <div className="flex items-center space-x-1.5">
                 <Clock className="w-3.5 h-3.5 text-slate-400" />
                 <span>
-                  {new Date(result.timestamp).toLocaleTimeString('es-ES', {
+                  {new Date(result.timestamp).toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City',
                     hour: '2-digit',
                     minute: '2-digit',
                     second: '2-digit',

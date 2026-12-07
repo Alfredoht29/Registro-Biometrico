@@ -1,6 +1,17 @@
-from datetime import datetime, time
+from datetime import datetime, time, timezone
 from typing import Optional, List
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
+
+
+
+class UTCResponseModel(BaseModel):
+    @field_serializer("*", when_used="json", check_fields=False)
+    def serialize_utc(self, value):
+        if isinstance(value, datetime):
+            if value.tzinfo is None:
+                value = value.replace(tzinfo=timezone.utc)
+            return value.astimezone(timezone.utc).isoformat()
+        return value
 
 
 # --- Auth Schemas ---
@@ -49,7 +60,7 @@ class ConfiguracionTenantUpdate(BaseModel):
     primary_color: Optional[str] = Field(None, max_length=30)
 
 
-class ConfiguracionTenantResponse(ConfiguracionTenantBase):
+class ConfiguracionTenantResponse(ConfiguracionTenantBase, UTCResponseModel):
     id: int
     subdomain: Optional[str] = None
     updated_at: datetime
@@ -112,7 +123,7 @@ class EmpleadoDismissRequest(BaseModel):
     dismissal_reason: str = Field(..., min_length=2, max_length=500, description="Motivo de la baja laboral")
 
 
-class EmpleadoResponse(EmpleadoBase):
+class EmpleadoResponse(EmpleadoBase, UTCResponseModel):
     id: int
     empresa_id: int
     horario_id: Optional[int] = None
@@ -150,7 +161,7 @@ class CheckInRequest(BaseModel):
     source: Optional[str] = Field(default="web_mobile", description="Origen de marcaje")
 
 
-class CheckInResponse(BaseModel):
+class CheckInResponse(UTCResponseModel):
     success: bool
     message: str
     attendance_id: Optional[int] = None
@@ -171,7 +182,7 @@ class JustificacionRetrasoRequest(BaseModel):
     justificacion_retraso: str = Field(..., min_length=3, max_length=1000, description="Justificación del retardo")
 
 
-class AsistenciaResponse(BaseModel):
+class AsistenciaResponse(UTCResponseModel):
     id: int
     empresa_id: int
     employee_id: int
@@ -201,7 +212,7 @@ class PlanResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class SuscripcionSummary(BaseModel):
+class SuscripcionSummary(UTCResponseModel):
     id: int
     plan_id: int
     plan_name: str
@@ -245,7 +256,7 @@ class SuscripcionUpdateRequest(BaseModel):
     ends_at: Optional[datetime] = None
 
 
-class EmpresaSuperAdminResponse(BaseModel):
+class EmpresaSuperAdminResponse(UTCResponseModel):
     id: int
     name: str
     subdomain: str
@@ -262,7 +273,7 @@ class TenantAdminCreateRequest(BaseModel):
     username: str = Field(..., min_length=2, max_length=80, description="Nombre de usuario único dentro de la empresa")
 
 
-class TenantAdminResponse(BaseModel):
+class TenantAdminResponse(UTCResponseModel):
     id: int
     empresa_id: int
     username: str

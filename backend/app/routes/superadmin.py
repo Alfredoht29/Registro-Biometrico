@@ -22,7 +22,7 @@ from app.auth import require_superadmin, get_password_hash, generate_temporary_p
 
 router = APIRouter(prefix="/api/superadmin", tags=["SuperAdmin Multi-Tenant"])
 
-RESERVED_SUBDOMAINS = {"admin", "www", "api", "mail", "ftp", "localhost"}
+RESERVED_SUBDOMAINS = {"admin", "adminchecador", "www", "api", "mail", "ftp", "localhost"}
 SUBDOMAIN_REGEX = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 

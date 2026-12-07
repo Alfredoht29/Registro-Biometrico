@@ -7,7 +7,7 @@ const API_BASE = '/api';
 
 export function isSuperAdminHost() {
   if (typeof window === 'undefined') return false;
-  return window.location.hostname.toLowerCase().startsWith('admin.');
+  return window.location.hostname.toLowerCase().startsWith('adminchecador.');
 }
 
 export function getTokenStorageKey() {
@@ -309,6 +309,24 @@ export const api = {
       headers: { ...getAuthHeader() },
     });
     return handleResponse(res);
+  },
+
+
+  async getEmployeePhoto(employeeId, signal) {
+    const res = await safeFetch(
+      `${API_BASE}/employees/${employeeId}/photo`,
+      {
+        headers: { ...getAuthHeader() },
+        cache: 'no-store',
+        signal,
+      }
+    );
+
+    if (!res.ok) {
+      throw new Error('Fotografia no disponible');
+    }
+
+    return res.blob();
   },
 
   async getEmployees(includeDismissed = true) {

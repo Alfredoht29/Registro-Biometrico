@@ -528,7 +528,7 @@ export default function KioskPage() {
               <div>
                 <span className="text-xs text-slate-400 block">Hora y Fecha:</span>
                 <span className="text-sm text-slate-200">
-                  {new Date(successResult.timestamp).toLocaleString()}
+                  {new Date(successResult.timestamp).toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })}
                 </span>
               </div>
 

@@ -1,7 +1,7 @@
 services:
   db:
     image: postgres:16-alpine
-    container_name: biometric_db
+    container_name: biometric_v2_db
     restart: unless-stopped
     env_file:
       - .env
@@ -12,10 +12,9 @@ services:
       - POSTGRES_APP_USER=${POSTGRES_APP_USER:-biometric_app}
       - POSTGRES_APP_PASSWORD=${POSTGRES_APP_PASSWORD:-BiometricApp2026!}
     ports:
-      - "${POSTGRES_HOST_PORT:-5433}:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
-      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-biometric_admin} -d $${POSTGRES_DB:-biometric_db}"]
       interval: 5s
@@ -29,13 +28,13 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: biometric_backend
+    container_name: biometric_v2_backend
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8001:8000"
     volumes:
       # Persistencia de fotos de empleados optimizadas en disco
       - ./storage/faces:/app/storage/faces
@@ -73,18 +72,19 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: biometric_frontend
+    container_name: biometric_v2_frontend
     restart: unless-stopped
     ports:
-      - "3000:80"
+      - "127.0.0.1:3001:80"
     depends_on:
       - backend
     networks:
       - biometric_net
 
   caddy:
+    profiles: ["disabled"]
     image: caddy:2-alpine
-    container_name: biometric_caddy
+    container_name: biometric_v2_caddy
     restart: unless-stopped
     ports:
       - "80:80"

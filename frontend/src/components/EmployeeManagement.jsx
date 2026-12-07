@@ -1,3 +1,4 @@
+import SecureEmployeePhoto from './SecureEmployeePhoto';
 import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../services/api';
 import CameraCapture from './CameraCapture';
@@ -229,16 +230,11 @@ export default function EmployeeManagement({ tenantConfig }) {
               <div>
                 <div className="flex items-start justify-between mb-4">
                   <div className="flex items-center space-x-3">
-                    <img
-                      src={`/storage/${emp.face_image_path}`}
-                      alt={emp.full_name || emp.first_name}
-                      className="w-14 h-14 rounded-full object-cover border-2 border-slate-200 shadow-sm"
-                      onError={(e) => {
-                        e.currentTarget.onerror = null;
-                        e.currentTarget.src =
-                          "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' fill='none'><rect width='120' height='120' fill='%23f1f5f9'/><circle cx='60' cy='48' r='16' stroke='%23475569' stroke-width='5'/><path d='M32 92C32 78 44 68 60 68C76 68 88 78 88 92' stroke='%23475569' stroke-width='5' stroke-linecap='round'/></svg>";
-                      }}
-                    />
+                    <SecureEmployeePhoto
+  employeeId={emp.id}
+  alt={emp.full_name || emp.first_name}
+  className="w-14 h-14 rounded-full object-cover border-2 border-slate-200 shadow-sm"
+/>
                     <div>
                       <h3 className="font-bold text-slate-900 text-base leading-snug">
                         {emp.full_name || `${emp.first_name} ${emp.last_name}`}
@@ -274,7 +270,7 @@ export default function EmployeeManagement({ tenantConfig }) {
                   <div className="flex justify-between">
                     <span>Enrolado:</span>
                     <span className="font-medium text-slate-700">
-                      {new Date(emp.created_at).toLocaleDateString('es-ES')}
+                      {new Date(emp.created_at).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City' })}
                     </span>
                   </div>
 
@@ -287,7 +283,7 @@ export default function EmployeeManagement({ tenantConfig }) {
                       <p className="text-xs">{emp.dismissal_reason || 'No especificado'}</p>
                       {emp.dismissed_at && (
                         <p className="text-[10px] text-rose-500 mt-1">
-                          Fecha: {new Date(emp.dismissed_at).toLocaleString('es-ES')}
+                          Fecha: {new Date(emp.dismissed_at).toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })}
                         </p>
                       )}
                     </div>

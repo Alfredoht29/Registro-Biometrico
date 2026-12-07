@@ -154,7 +154,7 @@ def require_superadmin(
     if getattr(request.state, "tenant_mode", None) != "SUPERADMIN":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Acceso denegado: este módulo solo es accesible desde el subdominio administrativo (admin.*).",
+            detail="Acceso denegado: este módulo solo es accesible desde el subdominio administrativo (adminchecador.*).",
         )
 
     credentials_exception = HTTPException(

@@ -36,8 +36,8 @@ function formatCurrencyMXN(amount) {
 
 function getBaseDomainFromHost() {
   const host = window.location.hostname.toLowerCase();
-  if (host.startsWith('admin.')) {
-    return host.slice('admin.'.length) || 'dominio.com';
+  if (host.startsWith('adminchecador.')) {
+    return host.slice('adminchecador.'.length) || 'dominio.com';
   }
   return 'dominio.com';
 }
@@ -725,7 +725,7 @@ export default function SuperAdminDashboardPage({ onLogout }) {
                             <div>
                               <div className="font-bold text-slate-900">{comp.name}</div>
                               <div className="text-[11px] text-slate-400">
-                                Alta: {new Date(comp.created_at).toLocaleDateString()}
+                                Alta: {new Date(comp.created_at).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City' })}
                               </div>
                             </div>
                           </div>

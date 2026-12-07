@@ -1,3 +1,4 @@
+import SecureEmployeePhoto from '../components/SecureEmployeePhoto';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Users,
@@ -1144,7 +1145,7 @@ export default function AdminDashboardPage({ onLogout }) {
                           }`}
                         >
                           <td className="py-3 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
-                            {new Date(log.timestamp).toLocaleString()}
+                            {new Date(log.timestamp).toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })}
                           </td>
                           <td className="py-3 px-4">
                             <div className="font-semibold text-slate-900">
@@ -1405,16 +1406,11 @@ export default function AdminDashboardPage({ onLogout }) {
                       >
                         <div>
                           <div className="flex items-start gap-3">
-                            <img
-                              src={`/storage/${emp.face_image_path}`}
-                              alt={emp.full_name}
-                              className="w-16 h-16 rounded-xl object-cover border border-slate-200 bg-slate-100"
-                              onError={(e) => {
-                                e.currentTarget.onerror = null;
-                                e.currentTarget.src =
-                                  "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' fill='none'><rect width='120' height='120' fill='%23f1f5f9'/><circle cx='60' cy='48' r='16' stroke='%23475569' stroke-width='5'/><path d='M32 92C32 78 44 68 60 68C76 68 88 78 88 92' stroke='%23475569' stroke-width='5' stroke-linecap='round'/></svg>";
-                              }}
-                            />
+                            <SecureEmployeePhoto
+  employeeId={emp.id}
+  alt={emp.full_name}
+  className="w-16 h-16 rounded-xl object-cover border border-slate-200 bg-slate-100"
+/>
                             <div className="flex-1 min-w-0">
                               <h3 className="text-sm font-bold text-slate-900 truncate">
                                 {emp.full_name}
@@ -1446,7 +1442,7 @@ export default function AdminDashboardPage({ onLogout }) {
                               <span className="line-clamp-2">{emp.dismissal_reason}</span>
                               {emp.dismissed_at && (
                                 <span className="text-[10px] text-rose-500 block mt-1 font-mono">
-                                  Fecha: {new Date(emp.dismissed_at).toLocaleDateString()}
+                                  Fecha: {new Date(emp.dismissed_at).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City' })}
                                 </span>
                               )}
                             </div>
@@ -1817,7 +1813,7 @@ export default function AdminDashboardPage({ onLogout }) {
         <p className="text-xs text-slate-500 mb-4">
           Colaborador:{' '}
           <strong className="text-slate-800">{selectedAttForJustify?.employee_name}</strong> •{' '}
-          {selectedAttForJustify && new Date(selectedAttForJustify.timestamp).toLocaleString()}.
+          {selectedAttForJustify && new Date(selectedAttForJustify.timestamp).toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })}.
           <span className="block mt-1 text-amber-700 font-medium">
             Nota de auditoría: una vez guardada, la justificación queda sellada de forma inmutable.
           </span>

@@ -27,4 +27,4 @@ RUN mkdir -p /app/data /app/storage/faces
 EXPOSE 8000
 
 # Concurrencia con 8 workers Uvicorn para alta concurrencia simultánea
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "8"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]

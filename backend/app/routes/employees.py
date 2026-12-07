@@ -1,3 +1,4 @@
+from fastapi.responses import FileResponse
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -81,6 +82,45 @@ def _enforce_license_limit(db: Session, empresa_id: int) -> None:
                 "Actualiza tu plan o da de baja a un colaborador para liberar una licencia."
             ),
         )
+
+
+
+@router.get("/{employee_id}/photo")
+def get_employee_photo(
+    employee_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_admin: AdminUser = Depends(get_current_admin),
+):
+    empresa_id = get_tenant_empresa_id(request)
+
+    emp = db.query(Empleado).filter(
+        Empleado.id == employee_id,
+        Empleado.empresa_id == empresa_id,
+    ).first()
+
+    if not emp or not emp.face_image_path:
+        raise HTTPException(
+            status_code=404,
+            detail="Fotografia no encontrada."
+        )
+
+    root = settings.STORAGE_DIR.resolve()
+    photo = (root / emp.face_image_path).resolve()
+
+    if not photo.is_relative_to(root) or not photo.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Fotografia no encontrada."
+        )
+
+    return FileResponse(
+        path=str(photo),
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/license", response_model=LicenseStatusResponse)
