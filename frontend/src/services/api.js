@@ -245,21 +245,9 @@ export const api = {
     return handleResponse(res);
   },
 
-  // --- Whitelabel / Configuración del Tenant ---
+  // --- Whitelabel / Configuración del Tenant (Solo lectura) ---
   async getConfig() {
     const res = await safeFetch(`${API_BASE}/config`);
-    return handleResponse(res);
-  },
-
-  async updateConfig(configData) {
-    const res = await safeFetch(`${API_BASE}/config`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeader(),
-      },
-      body: JSON.stringify(configData),
-    });
     return handleResponse(res);
   },
 

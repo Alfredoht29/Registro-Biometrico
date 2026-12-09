@@ -2,9 +2,9 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import Empresa, Empleado, Suscripcion, AdminUser
-from app.schemas import ConfiguracionTenantResponse, ConfiguracionTenantUpdate
-from app.auth import get_current_admin, get_tenant_empresa_id
+from app.models import Empresa, Empleado, Suscripcion
+from app.schemas import ConfiguracionTenantResponse
+from app.auth import get_tenant_empresa_id
 
 router = APIRouter(prefix="/api/config", tags=["Whitelabel / Configuración"])
 
@@ -60,33 +60,4 @@ def get_tenant_config(request: Request, db: Session = Depends(get_db)):
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Empresa no encontrada.",
         )
-    return _build_tenant_config_response(db, empresa)
-
-
-@router.put("", response_model=ConfiguracionTenantResponse)
-def update_tenant_config(
-    config_in: ConfiguracionTenantUpdate,
-    request: Request,
-    db: Session = Depends(get_db),
-    current_admin: AdminUser = Depends(get_current_admin),
-):
-    """Actualiza los datos de personalización de la empresa activa (Protegido con JWT)."""
-    empresa_id = get_tenant_empresa_id(request)
-    empresa = db.query(Empresa).filter(Empresa.id == empresa_id).first()
-    if not empresa:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Empresa no encontrada.",
-        )
-
-    new_name = config_in.name if config_in.name is not None else config_in.company_name
-    if new_name is not None and new_name.strip():
-        empresa.name = new_name.strip()
-    if config_in.logo_url is not None:
-        empresa.logo_url = config_in.logo_url.strip()
-    if config_in.primary_color is not None and config_in.primary_color.strip():
-        empresa.primary_color = config_in.primary_color.strip()
-
-    db.commit()
-    db.refresh(empresa)
     return _build_tenant_config_response(db, empresa)

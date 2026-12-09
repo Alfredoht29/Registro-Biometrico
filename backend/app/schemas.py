@@ -1,6 +1,7 @@
+import math
 from datetime import datetime, time, timezone
 from typing import Optional, List
-from pydantic import BaseModel, ConfigDict, Field, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
 
 
 
@@ -151,6 +152,30 @@ class LicenseStatusResponse(BaseModel):
 
 # --- Asistencia / Check-in Schemas (SIN similarity_score) ---
 
+GPS_REQUIRED_ERROR_MSG = (
+    "Ubicación GPS obligatoria: activa los permisos de ubicación en tu dispositivo "
+    "para registrar tu asistencia."
+)
+MINMOE_TERMINAL_SOURCE = "minmoe_terminal"
+
+
+def is_valid_gps_coordinates(latitude: Optional[float], longitude: Optional[float]) -> bool:
+    """Valida que latitud y longitud sean numéricas, finitas, en rango real y distintas de (0.0, 0.0)."""
+    if latitude is None or longitude is None:
+        return False
+    if isinstance(latitude, bool) or isinstance(longitude, bool):
+        return False
+    if not isinstance(latitude, (int, float)) or not isinstance(longitude, (int, float)):
+        return False
+    if not (math.isfinite(latitude) and math.isfinite(longitude)):
+        return False
+    if not (-90.0 <= float(latitude) <= 90.0 and -180.0 <= float(longitude) <= 180.0):
+        return False
+    if float(latitude) == 0.0 and float(longitude) == 0.0:
+        return False
+    return True
+
+
 class CheckInRequest(BaseModel):
     frame_frontal: str = Field(..., description="Imagen capturada de frente (Base64 JPEG)")
     frame_giro: str = Field(..., description="Imagen capturada realizando el giro de prueba de vida (Base64 JPEG)")
@@ -159,6 +184,22 @@ class CheckInRequest(BaseModel):
     longitude: Optional[float] = Field(default=None, description="Longitud capturada por el navegador")
     status: Optional[str] = Field(default="IN", description="Tipo de marcaje: IN o OUT")
     source: Optional[str] = Field(default="web_mobile", description="Origen de marcaje")
+
+    @model_validator(mode="after")
+    def validate_gps_by_source(self) -> "CheckInRequest":
+        effective_source = (self.source or "web_mobile").strip() or "web_mobile"
+        self.source = effective_source
+
+        if effective_source == MINMOE_TERMINAL_SOURCE:
+            # Única excepción: terminal física Hikvision MinMoe sin coordenadas GPS
+            self.latitude = None
+            self.longitude = None
+            return self
+
+        if not is_valid_gps_coordinates(self.latitude, self.longitude):
+            raise ValueError(GPS_REQUIRED_ERROR_MSG)
+
+        return self
 
 
 class CheckInResponse(UTCResponseModel):

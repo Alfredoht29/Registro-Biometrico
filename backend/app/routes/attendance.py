@@ -11,6 +11,9 @@ from app.schemas import (
     CheckInResponse,
     AsistenciaResponse,
     JustificacionRetrasoRequest,
+    GPS_REQUIRED_ERROR_MSG,
+    MINMOE_TERMINAL_SOURCE,
+    is_valid_gps_coordinates,
 )
 from app.services.face_service import (
     verify_liveness_and_extract_frontal,
@@ -81,6 +84,15 @@ def check_in(
     """
     empresa_id = get_tenant_empresa_id(request)
 
+    effective_source = (payload.source or "web_mobile").strip() or "web_mobile"
+    if effective_source != MINMOE_TERMINAL_SOURCE and not is_valid_gps_coordinates(
+        payload.latitude, payload.longitude
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=GPS_REQUIRED_ERROR_MSG,
+        )
+
     sub = db.query(Suscripcion).filter(Suscripcion.empresa_id == empresa_id).first()
     if sub and sub.status != "ACTIVE":
         raise HTTPException(
@@ -141,16 +153,23 @@ def check_in(
     now = datetime.utcnow()
     effective_status = payload.status or "IN"
     is_late = _evaluate_is_late(db, empresa_id, matched_employee, effective_status)
-    resolved_address = resolve_attendance_address(payload.latitude, payload.longitude)
+    if effective_source == MINMOE_TERMINAL_SOURCE:
+        effective_latitude = None
+        effective_longitude = None
+        resolved_address = "Terminal Física MinMoe"
+    else:
+        effective_latitude = payload.latitude
+        effective_longitude = payload.longitude
+        resolved_address = resolve_attendance_address(effective_latitude, effective_longitude)
 
     attendance = Asistencia(
         empresa_id=empresa_id,
         employee_id=matched_employee.id,
         timestamp=now,
         status=effective_status,
-        source=payload.source or "web_mobile",
-        latitude=payload.latitude,
-        longitude=payload.longitude,
+        source=effective_source,
+        latitude=effective_latitude,
+        longitude=effective_longitude,
         location_address=resolved_address,
         is_late=is_late,
         justificacion_retraso=None,
@@ -169,8 +188,8 @@ def check_in(
         timestamp=now,
         status=attendance.status,
         is_late=is_late,
-        latitude=payload.latitude,
-        longitude=payload.longitude,
+        latitude=effective_latitude,
+        longitude=effective_longitude,
         maps_url=attendance.maps_url,
         location_address=resolved_address,
         face_image_url=f"/storage/{matched_employee.face_image_path}",

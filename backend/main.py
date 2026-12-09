@@ -9,8 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import init_database_and_audit, SessionLocal
-from app.models import ConfiguracionTenant, AdminUser, Empresa, Plan, Suscripcion, Horario
-from app.auth import get_password_hash
+from app.models import ConfiguracionTenant, Empresa, Plan, Suscripcion, Horario
 from app.routes import auth as auth_routes
 from app.routes import settings as settings_routes
 from app.routes import employees as employees_routes
@@ -155,27 +154,6 @@ def _seed_initial_records(db: Session) -> None:
         default_sched.is_default = True
         db.commit()
 
-    # 3. Asegurar administrador inicial para el tenant por defecto (solo en modo DEBUG o si no existe ninguno)
-    if settings.DEBUG and settings.DEFAULT_ADMIN_USER and settings.DEFAULT_ADMIN_PASS:
-        initial_admin = (
-            db.query(AdminUser)
-            .filter(
-                AdminUser.empresa_id == default_empresa.id,
-                AdminUser.username == settings.DEFAULT_ADMIN_USER,
-            )
-            .first()
-        )
-        if not initial_admin:
-            initial_admin = AdminUser(
-                empresa_id=default_empresa.id,
-                username=settings.DEFAULT_ADMIN_USER,
-                password_hash=get_password_hash(settings.DEFAULT_ADMIN_PASS),
-                must_change_password=False,
-                token_version=1,
-            )
-            db.add(initial_admin)
-            db.commit()
-
 
 # Inicializar tablas, migración incremental, privilegios restringidos y trigger en PostgreSQL 16
 init_database_and_audit(seed_callback=_seed_initial_records)
@@ -248,6 +226,11 @@ async def custom_validation_exception_handler(request: Request, exc: RequestVali
         elif err_type == "string_too_long":
             max_len = ctx.get("max_length", "")
             messages.append(f"El campo '{label}' excede el límite permitido ({max_len} caracteres).")
+        elif err_type == "value_error":
+            raw_msg = str(err.get("msg", "")).strip()
+            if raw_msg.startswith("Value error, "):
+                raw_msg = raw_msg[len("Value error, "):]
+            messages.append(raw_msg or f"El valor ingresado en '{label}' no tiene un formato válido.")
         else:
             messages.append(f"El valor ingresado en '{label}' no tiene un formato válido.")
 

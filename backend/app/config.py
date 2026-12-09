@@ -40,10 +40,6 @@ class Settings(BaseSettings):
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 30  # 30 días para terminales y paneles administrativos on-premise
     ADMIN_MASTER_RECOVERY_PASSWORD: str = "MasterRecoverySecret2026!"
 
-    # Default Admin Credentials (Tenant)
-    DEFAULT_ADMIN_USER: str = "admin"
-    DEFAULT_ADMIN_PASS: str = "Admin2026!"
-
     # SuperAdmin Credentials & Multi-Tenant Settings
     SUPERADMIN_USER: str = "superadmin"
     SUPERADMIN_PASS: str = "SuperAdmin2026!"

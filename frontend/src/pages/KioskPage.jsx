@@ -15,8 +15,75 @@ import { api } from '../services/api';
 import { audioFeedback } from '../utils/audioFeedback';
 
 const FRONTAL_PREP_MS = 1500;
-const TURN_PROMPT_MS = 2200;
+const TURN_PROMPT_MS = 3500;
 const RETURN_FRONT_MS = 1200;
+
+function getFreshGpsPosition() {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      reject(
+        new Error(
+          'Tu navegador no soporta geolocalización GPS. Usa Chrome o Safari actualizado y habilita los permisos de ubicación para registrar tu asistencia.'
+        )
+      );
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const latitude = pos?.coords?.latitude;
+        const longitude = pos?.coords?.longitude;
+        const isValidCoords =
+          typeof latitude === 'number' &&
+          typeof longitude === 'number' &&
+          Number.isFinite(latitude) &&
+          Number.isFinite(longitude) &&
+          latitude >= -90 &&
+          latitude <= 90 &&
+          longitude >= -180 &&
+          longitude <= 180 &&
+          !(latitude === 0 && longitude === 0);
+
+        if (!isValidCoords) {
+          reject(
+            new Error(
+              'No se obtuvieron coordenadas GPS válidas. Activa la ubicación en tu dispositivo e intenta nuevamente.'
+            )
+          );
+          return;
+        }
+
+        resolve({ latitude, longitude });
+      },
+      (err) => {
+        if (err && err.code === err.PERMISSION_DENIED) {
+          reject(
+            new Error(
+              'Ubicación GPS obligatoria: permiso denegado. En Chrome toca el ícono de candado/ajustes junto a la URL > Permisos > Ubicación > Permitir. En Safari (iOS) ve a Ajustes > Privacidad y seguridad > Localización > Sitios web de Safari > Permitir, luego recarga e intenta de nuevo.'
+            )
+          );
+        } else if (err && err.code === err.TIMEOUT) {
+          reject(
+            new Error(
+              'Tiempo de espera agotado al obtener tu ubicación GPS. Activa la ubicación de alta precisión en tu dispositivo, verifica los permisos en Chrome/Safari e intenta de nuevo.'
+            )
+          );
+        } else {
+          reject(
+            new Error(
+              'No fue posible obtener tu ubicación GPS actual. Verifica que los servicios de ubicación estén activos y permitidos en Chrome/Safari para poder checar.'
+            )
+          );
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 8000,
+        maximumAge: 0,
+      }
+    );
+  });
+}
 
 function SpeakerToggleIcon({ muted }) {
   if (muted) {
@@ -133,6 +200,7 @@ export default function KioskPage() {
   const [logoError, setLogoError] = useState(false);
   const [statusType, setStatusType] = useState('IN'); // 'IN' o 'OUT'
   const [gpsLocation, setGpsLocation] = useState(null);
+  const [isAcquiringGps, setIsAcquiringGps] = useState(false);
   const [loading, setLoading] = useState(false);
   const [successResult, setSuccessResult] = useState(null);
   const [errorMessage, setErrorMessage] = useState(null);
@@ -145,11 +213,12 @@ export default function KioskPage() {
   const cameraRef = useRef(null);
   const frontalFrameRef = useRef(null);
   const directionRef = useRef(null);
+  const gpsLocationRef = useRef(null);
   const livenessTimerRef = useRef(null);
   const resetTimerRef = useRef(null);
   const scanSessionRef = useRef(0);
 
-  const isScanBusy = loading || livenessStep !== 'idle';
+  const isScanBusy = loading || isAcquiringGps || livenessStep !== 'idle';
 
   const handleToggleMute = () => {
     const nextMuted = audioFeedback.toggleMuted();
@@ -206,27 +275,9 @@ export default function KioskPage() {
     };
   }, []);
 
-  // Capturar coordenadas GPS del navegador automáticamente
-  useEffect(() => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          setGpsLocation({
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-          });
-        },
-        (err) => {
-          console.warn('GPS no disponible:', err.message);
-        },
-        { enableHighAccuracy: true, timeout: 6000 }
-      );
-    }
-  }, []);
-
-  // Paso 1 (1500 ms): Desbloquear audio, iniciar beep sostenido y capturar frame_frontal
-  const handleStartLivenessScan = (fallbackFrontalBase64) => {
-    if (loading || livenessStep !== 'idle') return;
+  // Paso 0 (GPS en tiempo real) -> Paso 1 (1500 ms): Obtener GPS fresco, iniciar beep sostenido y capturar frame_frontal
+  const handleStartLivenessScan = async (fallbackFrontalBase64) => {
+    if (loading || isAcquiringGps || livenessStep !== 'idle') return;
 
     // Crítico para iOS Safari y Chrome móvil: desbloquear dentro del evento onClick
     audioFeedback.unlock();
@@ -245,8 +296,31 @@ export default function KioskPage() {
     setErrorMessage(null);
     setSuccessResult(null);
     setExpectedDirection(null);
+    setGpsLocation(null);
+    gpsLocationRef.current = null;
     frontalFrameRef.current = null;
     directionRef.current = null;
+
+    setIsAcquiringGps(true);
+    let freshGps;
+    try {
+      freshGps = await getFreshGpsPosition();
+    } catch (gpsErr) {
+      if (scanSessionRef.current !== sessionId) return;
+      setIsAcquiringGps(false);
+      audioFeedback.beepError();
+      setErrorMessage(
+        gpsErr?.message ||
+          'Ubicación GPS obligatoria: activa los permisos de ubicación en tu navegador (Chrome/Safari) para poder checar.'
+      );
+      return;
+    }
+
+    if (scanSessionRef.current !== sessionId) return;
+
+    gpsLocationRef.current = freshGps;
+    setGpsLocation(freshGps);
+    setIsAcquiringGps(false);
 
     setLivenessStep('frontal_prep');
     // Beep sostenido activo durante todo el proceso hasta obtener resultado
@@ -267,7 +341,7 @@ export default function KioskPage() {
 
       frontalFrameRef.current = capturedFrontal;
 
-      // Paso 2 (2200 ms): Instrucción aleatoria de giro de cabeza
+      // Paso 2 (3500 ms): Instrucción aleatoria de giro de cabeza con tiempo de gracia para estabilizar
       const randomDirection = Math.random() < 0.5 ? 'izquierda' : 'derecha';
       directionRef.current = randomDirection;
       setExpectedDirection(randomDirection);
@@ -292,12 +366,22 @@ export default function KioskPage() {
 
     const frameFrontal = frontalFrameRef.current;
     const direction = directionRef.current;
+    const currentGps = gpsLocationRef.current;
     const frameGiro = cameraRef.current ? cameraRef.current.capture() : null;
 
     if (!frameFrontal || !frameGiro || !direction) {
       setLivenessStep('idle');
       audioFeedback.beepError();
       setErrorMessage('No se pudo capturar la secuencia de prueba de vida. Intenta de nuevo.');
+      return;
+    }
+
+    if (!currentGps) {
+      setLivenessStep('idle');
+      audioFeedback.beepError();
+      setErrorMessage(
+        'Ubicación GPS obligatoria: activa los permisos de ubicación en tu dispositivo para registrar tu asistencia.'
+      );
       return;
     }
 
@@ -319,8 +403,8 @@ export default function KioskPage() {
           frameFrontal,
           frameGiro,
           expectedDirection: direction,
-          latitude: gpsLocation ? gpsLocation.latitude : null,
-          longitude: gpsLocation ? gpsLocation.longitude : null,
+          latitude: currentGps.latitude,
+          longitude: currentGps.longitude,
           status: statusType,
           source: 'web_mobile',
         }),
@@ -367,6 +451,9 @@ export default function KioskPage() {
       resetTimerRef.current = null;
     }
     audioFeedback.stopSustainedBeep();
+    gpsLocationRef.current = null;
+    setGpsLocation(null);
+    setIsAcquiringGps(false);
     setSuccessResult(null);
     setErrorMessage(null);
     setLivenessStep('idle');
@@ -561,7 +648,11 @@ export default function KioskPage() {
                   isLoading={isScanBusy}
                   showCaptureButton={livenessStep === 'idle'}
                   captureButtonText="Iniciar Escaneo con Prueba de Vida"
-                  captureButtonLoadingText="Verificando Identidad y Prueba de Vida..."
+                  captureButtonLoadingText={
+                    isAcquiringGps
+                      ? 'Obteniendo ubicación GPS...'
+                      : 'Verificando Identidad y Prueba de Vida...'
+                  }
                   topHudContent={topStepHud}
                   livenessDirection={expectedDirection}
                   livenessActive={livenessStep === 'turn_prompt'}
@@ -603,7 +694,7 @@ export default function KioskPage() {
                   </div>
                 )}
 
-                {/* PASO 2: GIRO DE CABEZA (2200 ms) */}
+                {/* PASO 2: GIRO DE CABEZA (3500 ms con tiempo de gracia para estabilizar) */}
                 {livenessStep === 'turn_prompt' && expectedDirection && (
                   <div
                     role="status"
@@ -639,7 +730,7 @@ export default function KioskPage() {
                           Ahora gira lentamente tu cabeza a la {expectedDirection}
                         </p>
                         <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
-                          Espera el tono de confirmación para volver a mirar al frente.
+                          Gira con calma y mantén la cabeza quieta un instante hasta escuchar el tono de confirmación.
                         </p>
                       </div>
                     </div>
@@ -714,8 +805,22 @@ export default function KioskPage() {
             {/* Indicador inferior de GPS y Progreso */}
             <div className="w-full mt-3 pt-2.5 border-t border-slate-700/60 flex items-center justify-between text-xs text-slate-400 px-0.5">
               <span className="flex items-center gap-1.5">
-                <MapPin className={`w-3.5 h-3.5 ${gpsLocation ? 'text-emerald-400' : 'text-amber-400'}`} />
-                <span>{gpsLocation ? 'GPS Calibrado' : 'Ubicación On-Premise'}</span>
+                <MapPin
+                  className={`w-3.5 h-3.5 ${
+                    isAcquiringGps
+                      ? 'text-sky-400 animate-pulse'
+                      : gpsLocation
+                      ? 'text-emerald-400'
+                      : 'text-amber-400'
+                  }`}
+                />
+                <span>
+                  {isAcquiringGps
+                    ? 'Obteniendo GPS...'
+                    : gpsLocation
+                    ? 'GPS Capturado'
+                    : 'GPS Obligatorio al marcar'}
+                </span>
               </span>
               <span className="text-emerald-400 font-semibold">
                 {livenessStep === 'frontal_prep'

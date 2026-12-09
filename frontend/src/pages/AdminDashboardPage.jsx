@@ -3,7 +3,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Users,
   ClipboardList,
-  Sliders,
   Clock,
   LogOut,
   Calendar,
@@ -220,7 +219,7 @@ function formatTimeHHMM(timeStr) {
 }
 
 export default function AdminDashboardPage({ onLogout }) {
-  const [activeSection, setActiveSection] = useState('attendance'); // 'attendance', 'employees', 'schedules', 'whitelabel'
+  const [activeSection, setActiveSection] = useState('schedules'); // 'schedules', 'employees', 'attendance', 'reports'
   const [tenantConfig, setTenantConfig] = useState({
     company_name: 'Sistema Biométrico',
     logo_url: '',
@@ -312,15 +311,8 @@ export default function AdminDashboardPage({ onLogout }) {
   const [savingQuickSchedule, setSavingQuickSchedule] = useState(false);
   const [quickScheduleFeedback, setQuickScheduleFeedback] = useState(null);
 
-  // Formulario Whitelabel
-  const [companyNameInput, setCompanyNameInput] = useState('');
-  const [logoUrlInput, setLogoUrlInput] = useState('');
-  const [primaryColorInput, setPrimaryColorInput] = useState('#2563eb');
-  const [savingConfig, setSavingConfig] = useState(false);
-  const [configSuccess, setConfigSuccess] = useState(null);
-  const [configError, setConfigError] = useState(null);
+  // Estado visual de marca (solo lectura desde SuperAdmin)
   const [logoError, setLogoError] = useState(false);
-  const [previewLogoError, setPreviewLogoError] = useState(false);
 
   const handlePhotoFileUpload = (e) => {
     const file = e.target.files && e.target.files[0];
@@ -341,10 +333,6 @@ export default function AdminDashboardPage({ onLogout }) {
   useEffect(() => {
     setLogoError(false);
   }, [tenantConfig.logo_url]);
-
-  useEffect(() => {
-    setPreviewLogoError(false);
-  }, [logoUrlInput]);
 
   useEffect(() => {
     loadTenantConfig();
@@ -369,9 +357,6 @@ export default function AdminDashboardPage({ onLogout }) {
           company_name: resolvedName,
           primary_color: resolvedColor,
         });
-        setCompanyNameInput(resolvedName);
-        setLogoUrlInput(cfg.logo_url || '');
-        setPrimaryColorInput(resolvedColor);
         applyPrimaryColorCssVar(resolvedColor);
       }
     } catch (e) {
@@ -755,38 +740,7 @@ export default function AdminDashboardPage({ onLogout }) {
     }
   };
 
-  // Guardar Whitelabel
-  const handleSaveWhitelabel = async (e) => {
-    e.preventDefault();
-    setSavingConfig(true);
-    setConfigSuccess(null);
-    setConfigError(null);
-
-    try {
-      const updated = await api.updateConfig({
-        name: companyNameInput.trim(),
-        company_name: companyNameInput.trim(),
-        logo_url: logoUrlInput.trim(),
-        primary_color: primaryColorInput,
-      });
-      const resolvedName = updated.name || updated.company_name || companyNameInput.trim();
-      const resolvedColor = updated.primary_color || primaryColorInput;
-      setTenantConfig({
-        ...updated,
-        company_name: resolvedName,
-        primary_color: resolvedColor,
-      });
-      applyPrimaryColorCssVar(resolvedColor);
-      setConfigSuccess('Configuración corporativa guardada correctamente.');
-      setTimeout(() => setConfigSuccess(null), 3000);
-    } catch (err) {
-      setConfigError(err.message || 'No se pudo actualizar la configuración corporativa.');
-    } finally {
-      setSavingConfig(false);
-    }
-  };
-
-  // Filtrado de registros de asistencia (incluyendo mes/año seleccionado)
+  // Filtrado de registros de asistencia
   const filteredLogs = attendanceLogs.filter((log) => {
     const matchesStatus =
       filterStatus === 'ALL'
@@ -798,15 +752,7 @@ export default function AdminDashboardPage({ onLogout }) {
       !searchEmployee ||
       (log.employee_name && log.employee_name.toLowerCase().includes(searchEmployee.toLowerCase())) ||
       (log.employee_code && log.employee_code.toLowerCase().includes(searchEmployee.toLowerCase()));
-    const matchesPeriod = !selectedPeriodKey
-      ? true
-      : (() => {
-          const dt = new Date(log.timestamp);
-          if (Number.isNaN(dt.getTime())) return true;
-          const logKey = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
-          return logKey === selectedPeriodKey;
-        })();
-    return matchesStatus && matchesSearch && matchesPeriod;
+    return matchesStatus && matchesSearch;
   });
 
   const isAtLicenseLimit =
@@ -874,20 +820,20 @@ export default function AdminDashboardPage({ onLogout }) {
         <aside className="w-full md:w-64 shrink-0 space-y-1.5">
           <button
             type="button"
-            onClick={() => setActiveSection('attendance')}
+            onClick={() => setActiveSection('schedules')}
             style={
-              activeSection === 'attendance'
+              activeSection === 'schedules'
                 ? { backgroundColor: 'var(--primary-color, #2563eb)' }
                 : undefined
             }
             className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-semibold text-sm transition text-left ${
-              activeSection === 'attendance'
+              activeSection === 'schedules'
                 ? 'text-white shadow-md'
                 : 'bg-white text-slate-600 hover:bg-slate-50 border border-slate-200'
             }`}
           >
-            <ClipboardList className="w-5 h-5" />
-            <span>Registros y Reportes</span>
+            <Clock className="w-5 h-5" />
+            <span>Horarios</span>
           </button>
 
           <button
@@ -925,53 +871,53 @@ export default function AdminDashboardPage({ onLogout }) {
 
           <button
             type="button"
-            onClick={() => setActiveSection('schedules')}
+            onClick={() => setActiveSection('attendance')}
             style={
-              activeSection === 'schedules'
+              activeSection === 'attendance'
                 ? { backgroundColor: 'var(--primary-color, #2563eb)' }
                 : undefined
             }
             className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-semibold text-sm transition text-left ${
-              activeSection === 'schedules'
+              activeSection === 'attendance'
                 ? 'text-white shadow-md'
                 : 'bg-white text-slate-600 hover:bg-slate-50 border border-slate-200'
             }`}
           >
-            <Clock className="w-5 h-5" />
-            <span>Horarios</span>
+            <ClipboardList className="w-5 h-5" />
+            <span>Registros</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveSection('whitelabel')}
+            onClick={() => setActiveSection('reports')}
             style={
-              activeSection === 'whitelabel'
+              activeSection === 'reports'
                 ? { backgroundColor: 'var(--primary-color, #2563eb)' }
                 : undefined
             }
             className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-semibold text-sm transition text-left ${
-              activeSection === 'whitelabel'
+              activeSection === 'reports'
                 ? 'text-white shadow-md'
                 : 'bg-white text-slate-600 hover:bg-slate-50 border border-slate-200'
             }`}
           >
-            <Sliders className="w-5 h-5" />
-            <span>Configuración Whitelabel</span>
+            <FileText className="w-5 h-5" />
+            <span>Reportes</span>
           </button>
         </aside>
 
         {/* Contenido Principal */}
         <main className="flex-1 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm min-h-[500px]">
-          {/* SECCIÓN 1: REGISTROS DE ASISTENCIA + EXPORTACIÓN MENSUAL */}
+          {/* SECCIÓN 3: REGISTROS DE ASISTENCIA */}
           {activeSection === 'attendance' && (
             <div>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5 pb-4 border-b border-slate-100">
                 <div>
                   <h2 className="text-xl font-bold text-slate-900">
-                    Historial de Asistencia y Cortes Mensuales
+                    Registros de Asistencia
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Registros inmutables en PostgreSQL con control de retardos, justificaciones y exportación mensual
+                    Historial inmutable en PostgreSQL con enlaces a Google Maps, control de retardos y justificaciones
                   </p>
                 </div>
                 <button
@@ -983,99 +929,6 @@ export default function AdminDashboardPage({ onLogout }) {
                   <RefreshCw className={`w-3.5 h-3.5 ${loadingLogs ? 'animate-spin' : ''}`} />
                   <span>Actualizar</span>
                 </button>
-              </div>
-
-              {/* BARRA DE EXPORTACIÓN MENSUAL */}
-              <div className="mb-5 p-4 bg-gradient-to-br from-slate-50 to-slate-100/70 border border-slate-200/90 rounded-2xl shadow-sm">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  <div className="flex items-start gap-3">
-                    <div className="p-2.5 bg-slate-900 text-white rounded-xl shadow-sm shrink-0 mt-0.5">
-                      <Calendar className="w-5 h-5 text-blue-400" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="text-sm font-bold text-slate-900">
-                          Exportación de Corte Mensual
-                        </h3>
-                        {selectedPeriod && (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-900 text-slate-100">
-                            {selectedPeriod.label}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {availablePeriods.length > 0
-                          ? 'Solo se listan meses y años con asistencias registradas, respetando fechas de alta y baja.'
-                          : 'Los periodos de corte se habilitarán automáticamente cuando exista al menos un registro de asistencia.'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <SystemSelect
-                      value={selectedPeriodKey}
-                      onChange={(val) => {
-                        setSelectedPeriodKey(val);
-                        setExportFeedback(null);
-                      }}
-                      options={periodSelectOptions}
-                      icon={Calendar}
-                      disabled={loadingPeriods || availablePeriods.length === 0}
-                      emptyText={loadingPeriods ? 'Consultando periodos...' : 'Sin meses con registros'}
-                      className="min-w-[235px] flex-1 sm:flex-none"
-                    />
-
-                    <button
-                      type="button"
-                      onClick={handleExportPdf}
-                      disabled={!selectedPeriod || exportingPdf || exportingExcel}
-                      className="inline-flex items-center justify-center gap-2 py-2 px-3.5 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold rounded-xl transition shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
-                      title="Descargar PDF blindado con AES-256 (solo lectura e impresión)"
-                    >
-                      {exportingPdf ? (
-                        <RefreshCw className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <FileText className="w-4 h-4 text-rose-400" />
-                      )}
-                      <span>{exportingPdf ? 'Generando PDF...' : 'Exportar PDF'}</span>
-                      <Lock className="w-3 h-3 text-slate-400" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleExportExcel}
-                      disabled={!selectedPeriod || exportingExcel || exportingPdf}
-                      className="inline-flex items-center justify-center gap-2 py-2 px-3.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold rounded-xl transition shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
-                      title="Descargar archivo .xlsx 100% editable para análisis interno"
-                    >
-                      {exportingExcel ? (
-                        <RefreshCw className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <FileSpreadsheet className="w-4 h-4" />
-                      )}
-                      <span>{exportingExcel ? 'Generando Excel...' : 'Exportar Excel'}</span>
-                    </button>
-                  </div>
-                </div>
-
-                {exportFeedback && (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    className={`mt-3 p-2.5 rounded-xl text-xs flex items-center gap-2 animate-fade-in ${
-                      exportFeedback.type === 'success'
-                        ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
-                        : 'bg-rose-50 border border-rose-200 text-rose-700'
-                    }`}
-                  >
-                    {exportFeedback.type === 'success' ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    ) : (
-                      <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                    )}
-                    <span>{exportFeedback.text}</span>
-                  </div>
-                )}
               </div>
 
               {/* Filtros */}
@@ -1686,115 +1539,153 @@ export default function AdminDashboardPage({ onLogout }) {
             </div>
           )}
 
-          {/* SECCIÓN 4: CONFIGURACIÓN WHITELABEL */}
-          {activeSection === 'whitelabel' && (
-            <div className="max-w-2xl">
-              <div className="mb-6 pb-4 border-b border-slate-100">
-                <h2 className="text-xl font-bold text-slate-900">
-                  Personalización Corporativa (Whitelabel)
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Personaliza el nombre, logotipo y color primario (<code>--primary-color</code>) de tu subdominio.
-                </p>
+          {/* SECCIÓN 4: REPORTES MENSUALES (PDF PROTEGIDO + EXCEL EDITABLE) */}
+          {activeSection === 'reports' && (
+            <div>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5 pb-4 border-b border-slate-100">
+                <div>
+                  <h2 className="text-xl font-bold text-slate-900">
+                    Reportes y Cortes Mensuales
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Exportación mensual a PDF protegido con cifrado AES-256 (auditoría) y Excel editable (.xlsx)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadAvailablePeriods}
+                  disabled={loadingPeriods}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition self-start sm:self-auto"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingPeriods ? 'animate-spin' : ''}`} />
+                  <span>Actualizar periodos</span>
+                </button>
               </div>
 
-              {configSuccess && (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="mb-4 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs flex items-center gap-2"
-                >
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>{configSuccess}</span>
-                </div>
-              )}
-
-              {configError && (
-                <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs flex items-center gap-2">
-                  <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                  <span>{configError}</span>
-                </div>
-              )}
-
-              <form onSubmit={handleSaveWhitelabel} method="post" className="space-y-4">
-                <div>
-                  <label htmlFor="wl-company-name" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nombre de la Empresa o Institución *
-                  </label>
-                  <input
-                    id="wl-company-name"
-                    name="company_name"
-                    type="text"
-                    required
-                    value={companyNameInput}
-                    onChange={(e) => setCompanyNameInput(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="Ej. Grupo Industrial del Norte"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="sm:col-span-2">
-                    <label htmlFor="wl-logo-url" className="block text-xs font-semibold text-slate-700 mb-1">
-                      URL Directa de Logo Corporativo (PNG/SVG/JPG)
-                    </label>
-                    <input
-                      id="wl-logo-url"
-                      name="logo_url"
-                      type="url"
-                      autoCorrect="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      value={logoUrlInput}
-                      onChange={(e) => setLogoUrlInput(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="https://tu-servidor/logo.png"
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="wl-primary-color" className="block text-xs font-semibold text-slate-700 mb-1">
-                      Color Primario
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        id="wl-primary-color"
-                        name="primary_color"
-                        type="color"
-                        value={primaryColorInput}
-                        onChange={(e) => setPrimaryColorInput(e.target.value)}
-                        className="h-9 w-12 rounded-lg border border-slate-200 cursor-pointer p-0.5"
-                      />
-                      <span className="text-xs font-mono text-slate-600">{primaryColorInput}</span>
+              <div className="p-5 bg-gradient-to-br from-slate-50 to-slate-100/70 border border-slate-200/90 rounded-2xl shadow-sm">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="p-2.5 bg-slate-900 text-white rounded-xl shadow-sm shrink-0 mt-0.5">
+                      <Calendar className="w-5 h-5 text-blue-400" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-sm font-bold text-slate-900">
+                          Exportación de Corte Mensual
+                        </h3>
+                        {selectedPeriod && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-900 text-slate-100">
+                            {selectedPeriod.label}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {availablePeriods.length > 0
+                          ? 'Solo se listan meses y años con asistencias registradas, respetando fechas de alta y baja.'
+                          : 'Los periodos de corte se habilitarán automáticamente cuando exista al menos un registro de asistencia.'}
+                      </p>
                     </div>
                   </div>
-                </div>
 
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl">
-                  <span className="text-xs font-semibold text-slate-600 block mb-2">
-                    Vista previa del Logo:
-                  </span>
-                  {logoUrlInput && !previewLogoError ? (
-                    <img
-                      src={logoUrlInput}
-                      alt="Vista previa"
-                      className="h-24 object-contain mx-auto"
-                      onError={() => setPreviewLogoError(true)}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <SystemSelect
+                      value={selectedPeriodKey}
+                      onChange={(val) => {
+                        setSelectedPeriodKey(val);
+                        setExportFeedback(null);
+                      }}
+                      options={periodSelectOptions}
+                      icon={Calendar}
+                      disabled={loadingPeriods || availablePeriods.length === 0}
+                      emptyText={loadingPeriods ? 'Consultando periodos...' : 'Sin meses con registros'}
+                      className="min-w-[235px] flex-1 sm:flex-none"
                     />
-                  ) : (
-                    <DefaultLogo className="h-24 w-24 text-slate-800 mx-auto" />
-                  )}
+
+                    <button
+                      type="button"
+                      onClick={handleExportPdf}
+                      disabled={!selectedPeriod || exportingPdf || exportingExcel}
+                      className="inline-flex items-center justify-center gap-2 py-2 px-3.5 bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold rounded-xl transition shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
+                      title="Descargar PDF blindado con AES-256 (solo lectura e impresión)"
+                    >
+                      {exportingPdf ? (
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <FileText className="w-4 h-4 text-rose-400" />
+                      )}
+                      <span>{exportingPdf ? 'Generando PDF...' : 'Exportar PDF'}</span>
+                      <Lock className="w-3 h-3 text-slate-400" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleExportExcel}
+                      disabled={!selectedPeriod || exportingExcel || exportingPdf}
+                      className="inline-flex items-center justify-center gap-2 py-2 px-3.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold rounded-xl transition shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
+                      title="Descargar archivo .xlsx 100% editable para análisis interno"
+                    >
+                      {exportingExcel ? (
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <FileSpreadsheet className="w-4 h-4" />
+                      )}
+                      <span>{exportingExcel ? 'Generando Excel...' : 'Exportar Excel'}</span>
+                    </button>
+                  </div>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={savingConfig}
-                  style={{ backgroundColor: primaryColorInput || 'var(--primary-color, #2563eb)' }}
-                  className="py-2.5 px-6 hover:opacity-95 text-white font-bold rounded-xl transition shadow text-xs sm:text-sm disabled:opacity-50"
-                >
-                  {savingConfig ? 'Guardando...' : 'Guardar Cambios Whitelabel'}
-                </button>
-              </form>
+                {exportFeedback && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className={`mt-4 p-3 rounded-xl text-xs flex items-center gap-2 animate-fade-in ${
+                      exportFeedback.type === 'success'
+                        ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                        : 'bg-rose-50 border border-rose-200 text-rose-700'
+                    }`}
+                  >
+                    {exportFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    )}
+                    <span>{exportFeedback.text}</span>
+                  </div>
+                )}
+              </div>
+
+              {availablePeriods.length > 0 && (
+                <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {availablePeriods.map((period) => {
+                    const isSelected = period.key === selectedPeriodKey;
+                    return (
+                      <button
+                        key={period.key}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPeriodKey(period.key);
+                          setExportFeedback(null);
+                        }}
+                        className={`p-4 rounded-xl border text-left transition ${
+                          isSelected
+                            ? 'bg-blue-50/70 border-blue-300 ring-2 ring-blue-500/15'
+                            : 'bg-white border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-slate-900">{period.label}</span>
+                          <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                            {period.records_count} {period.records_count === 1 ? 'registro' : 'registros'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500 mt-1">
+                          {isSelected ? 'Periodo seleccionado para exportación' : 'Clic para seleccionar este corte'}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </main>

@@ -55,8 +55,6 @@ services:
       - PDF_OWNER_PASSWORD=${PDF_OWNER_PASSWORD:-AuditPdfOwnerSecret2026!}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-kiosko-onpremise-super-secret-jwt-key-change-in-production-2026}
       - ADMIN_MASTER_RECOVERY_PASSWORD=${ADMIN_MASTER_RECOVERY_PASSWORD:-MasterRecoverySecret2026!}
-      - DEFAULT_ADMIN_USER=${DEFAULT_ADMIN_USER:-admin}
-      - DEFAULT_ADMIN_PASS=${DEFAULT_ADMIN_PASS:-Admin2026!}
       - SUPERADMIN_USER=${SUPERADMIN_USER:-superadmin}
       - SUPERADMIN_PASS=${SUPERADMIN_PASS:-SuperAdmin2026!}
       - DEFAULT_TENANT_SUBDOMAIN=${DEFAULT_TENANT_SUBDOMAIN:-principal}
